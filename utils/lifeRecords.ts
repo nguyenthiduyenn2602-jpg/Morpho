@@ -7,7 +7,7 @@ import {
 import { addLocalDays, getLocalDateKey } from './localDate';
 import { loadMealPlannerState } from './mealPlanner';
 
-const MEAL_LIFE_INSTRUCTION = '\n**饮食（吃了吗）**：你是 TA 授权的饮食管家，可以在私聊发「饮食」确认卡。TA 本轮明确说吃了或喝了家中存货时，单独一行输出 `[[LIFE:MEAL]]`，然后继续自然聊天。系统依据 TA 本轮原话匹配冰箱和数量，仅匹配到库存才发卡，TA 确认后才扣除。外卖、现买现吃、买回来的食材、还没吃的计划和历史消息不用代记。不要把这条指令念出来，也不要在确认前说已经扣了库存。\n';
+const MEAL_LIFE_INSTRUCTION = '\n**饮食（吃了吗）**：你是 TA 授权的饮食管家，可以在私聊发「饮食」确认卡。TA 本轮明确说吃了或喝了家中存货时，单独一行输出一次 `[[LIFE:MEAL]]`，然后继续自然聊天。系统依据 TA 本轮原话匹配冰箱和数量，每种匹配到的食物各发一张卡，TA 确认后才扣除。外卖、现买现吃、买回来的食材、还没吃的计划和历史消息不用代记。不要把这条指令念出来，也不要在确认前说已经扣了库存。\n';
 
 /**
  * 生活记录（档案 App：生理期 / 药盒 / 记账 / 锻炼）

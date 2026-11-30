@@ -55,11 +55,36 @@ const uncertain = /没有|还没|没[吃喝]|不曾|不[吃喝]|别[吃喝]|[没
 const statedFridgeOrigin = /从(?:家里)?冰箱(?:里)?(?:拿|取|找|剩)|(?:冰箱里|冰箱|库存|自家存的)的|用(?:了)?(?:冰箱里|家里存的|库存)/;
 const statedOutsideOrigin = /外卖|外送|店里吃|在外面吃|餐馆吃|餐厅吃|食堂吃|别人请|同事请|同事给|朋友给|(?:刚|现|随手|顺手|路上|楼下|便利店|超市|小卖部)[^，。；！?！,]{0,10}买(?:的|来|了)|(?:餐厅|店里|网上|平台|手机上)[^，。；！?！,]{0,8}点的/;
 
-function mealClausesWithStockPossible(text: string): string[] {
+function mealClausesWithStockPossible(text: string, stockNames: string[]): string[] {
+    const isFoodList = (clause: string) => clause.split(/、|以及|和|还有|加上/).every(part => {
+        const food = normalizeFoodAlias(part.trim().replace(/[呀啦哦呢吧~～]+$/, ''));
+        if (stockNames.includes(food) || generalFoods.includes(food)) return true;
+        const amount = portionAtStart.exec(food)?.[0];
+        if (!amount || !parsePortion(amount.trim())) return false;
+        const name = food.slice(amount.length).trim();
+        return name.length >= 2 && (stockNames.some(stock => stock.endsWith(name)) || generalFoods.includes(name));
+    });
     return text.split(/[。！!；;\n]/).flatMap(sentence => {
         const clauses = sentence.split(/[，,]/);
         const fromOutside = statedOutsideOrigin.test(sentence.replace(/(?:没|没有|不)(?:有)?(?:点|吃|叫)外卖/g, ''));
-        return clauses.filter(clause => statedFridgeOrigin.test(clause) || !fromOutside);
+        const meals: string[] = [];
+        let continuingMeal = false;
+        for (const raw of clauses) {
+            const clause = raw.trim();
+            if (!fromOutside || statedFridgeOrigin.test(clause)) {
+                const continuation = clause.replace(/^(?:以及|和|还有|加上)\s*/, '');
+                if (continuingMeal && isFoodList(continuation)) {
+                    meals[meals.length - 1] += `、${continuation}`;
+                    continue;
+                }
+                meals.push(clause);
+                const action = consumed.exec(clause);
+                continuingMeal = !!action && !/^(?:把|将)/.test(action[0]) && !uncertain.test(clause);
+            } else {
+                continuingMeal = false;
+            }
+        }
+        return meals;
     });
 }
 
@@ -129,7 +154,7 @@ export function matchMealChat(text: string, inventory: PantryItem[]): MealChatMa
     const stock = inventory.filter(item => item.quantity > 0 && item.name.trim());
     const stockNames = stock.flatMap(item => [normalizeFoodAlias(item.name.trim()), pantryLabel(item.name)]);
     const found = new Map<string, MealChatMatch>();
-    for (const rawClause of mealClausesWithStockPossible(text)) {
+    for (const rawClause of mealClausesWithStockPossible(text, stockNames)) {
         const clause = rawClause.trim();
         const action = consumed.exec(clause) ?? /(?:炒饭|这道菜|做饭)[^。！？?!]{0,10}?用了/.exec(clause);
         if (uncertain.test(clause) || /没用|不用/.test(clause)) continue;
@@ -140,7 +165,7 @@ export function matchMealChat(text: string, inventory: PantryItem[]): MealChatMa
             : clause.slice(action.index + action[0].length));
         // Let a clearly named portion match a narrower inventory label, e.g. 泡芙 → 奶油泡芙.
         const spokenNames = new Set<string>();
-        for (const part of foodText.split(/[、。！!；;，,\n]|和|以及/)) {
+        for (const part of foodText.split(/[、。！!；;，,\n]|和|以及|还有|加上/)) {
             const segment = part.trim();
             const prefix = portionAtStart.exec(segment)?.[0];
             if (!prefix || !parsePortion(prefix.trim())) continue;
@@ -149,6 +174,7 @@ export function matchMealChat(text: string, inventory: PantryItem[]): MealChatMa
         }
         const names = [...new Set([...stockNames, ...spokenNames, ...generalFoods])].sort((a, b) => b.length - a.length);
         const spans: Array<[number, number]> = [];
+        const clauseMatches: Array<{ index: number; match: MealChatMatch }> = [];
         for (const match of foodText.matchAll(namedFriedRice)) {
             const [dish, protein] = match;
             const index = match.index!;
@@ -156,13 +182,13 @@ export function matchMealChat(text: string, inventory: PantryItem[]): MealChatMa
             const prepared = stock.filter(item => item.name.includes(dish));
             if (prepared.length) {
                 const portion = parsePortion(foodText.slice(0, index));
-                found.set(dish, { food: dish, itemIds: prepared.map(item => item.id), ...(portion ? { portion } : {}) });
+                clauseMatches.push({ index, match: { food: dish, itemIds: prepared.map(item => item.id), ...(portion ? { portion } : {}) } });
                 continue;
             }
             for (const ingredient of [protein === '蛋' ? '鸡蛋' : protein, '米饭']) {
                 const candidates = stock.filter(item => !item.name.includes('炒饭') && item.name.includes(ingredient));
                 if (candidates.length) {
-                    found.set(ingredient, { food: ingredient, itemIds: candidates.map(item => item.id), fromDish: dish });
+                    clauseMatches.push({ index, match: { food: ingredient, itemIds: candidates.map(item => item.id), fromDish: dish } });
                 }
             }
         }
@@ -180,8 +206,9 @@ export function matchMealChat(text: string, inventory: PantryItem[]): MealChatMa
             if (!candidates.length) continue;
             spans.push([index, index + name.length]);
             const portion = parsePortion(foodText.slice(0, index));
-            found.set(name, { food: name, itemIds: candidates.map(item => item.id), ...(portion ? { portion } : {}) });
+            clauseMatches.push({ index, match: { food: name, itemIds: candidates.map(item => item.id), ...(portion ? { portion } : {}) } });
         }
+        for (const { match } of clauseMatches.sort((a, b) => a.index - b.index)) found.set(match.food, match);
     }
     return [...found.values()];
 }
@@ -218,27 +245,32 @@ export async function appendMealChatReplyCard(
     const key = JSON.stringify([charId, sourceId]);
     if (mealCardsInFlight.has(key)) return false;
     mealCardsInFlight.add(key);
+    let saved = false;
     try {
         const { messages } = await DB.getMessagesFromId(charId, sourceId);
         const source = messages.find(message => message.id === sourceId);
         if (!source || !mealChatReplySource(source)) return false;
-        if (messages.some(message => message.metadata?.mealChatSourceId === sourceId)) return false;
+        const sentFoods = new Set(messages
+            .filter(message => message.metadata?.mealChatSourceId === sourceId && Array.isArray(message.metadata.mealChat))
+            .flatMap(message => (message.metadata.mealChat as MealChatMatch[]).map(match => match.food)));
         const reply = options?.alreadyDelivered ? messages.find(message => message.id > sourceId && message.role === 'assistant'
             && !message.metadata?.mealChatConfirmation) : undefined;
         if (options?.alreadyDelivered && !reply) return false;
         const { inventory } = loadMealPlannerState();
-        const mealChat = matchMealChat(source.content, inventory);
-        if (!mealChat.length) return false;
-        await DB.saveMessage({
-            charId, role: 'assistant', type: 'meal_card', timestamp: options?.timestamp,
-            content: `饮食 · ${mealChat.map(match => match.food).join('、')}`,
-            metadata: { source: 'eat', mealChat, mealChatConfirmation: true, mealChatSourceId: sourceId,
-                mealChatSourceAt: source.timestamp, ...(reply ? { mealChatReplyId: reply.id } : {}) },
-        });
-        return true;
+        for (const match of matchMealChat(source.content, inventory)) {
+            if (sentFoods.has(match.food)) continue;
+            await DB.saveMessage({
+                charId, role: 'assistant', type: 'meal_card', timestamp: options?.timestamp,
+                content: `饮食 · ${match.food}`,
+                metadata: { source: 'eat', mealChat: [match], mealChatConfirmation: true, mealChatSourceId: sourceId,
+                    mealChatSourceAt: source.timestamp, ...(reply ? { mealChatReplyId: reply.id } : {}) },
+            });
+            saved = true;
+        }
+        return saved;
     } catch (error) {
         console.warn('[MealChat] 饮食确认卡保存失败', error);
-        return false;
+        return saved;
     } finally {
         mealCardsInFlight.delete(key);
     }

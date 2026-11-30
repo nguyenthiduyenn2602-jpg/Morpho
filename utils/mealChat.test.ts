@@ -45,7 +45,7 @@ describe('私聊吃了没', () => {
         const state = loadMealPlannerState();
         saveMealPlannerState({ ...state, settings: { ...state.settings, chatCharacterId: 'cook' } });
         const messages: Message[] = [
-            { id: 1, charId: 'cook', timestamp: 1, role: 'user', type: 'text', content: '我喝了牛奶' },
+            { id: 1, charId: 'cook', timestamp: 1, role: 'user', type: 'text', content: '我吃了一个苹果，两盒牛奶' },
         ];
         expect(mealChatSourceForTurn([...messages, { ...messages[0], id: 2, content: '今天还不错' }])).toBe(1);
         expect(mealChatSourceForTurn([...messages, { ...messages[0], id: 2, role: 'assistant', content: '好喝吗？' }])).toBeUndefined();
@@ -75,13 +75,28 @@ describe('私聊吃了没', () => {
         await applyAssistantPostProcessing(directive + '好喝吗？\n下次再买。', ctx);
         expect(sendCard).toHaveBeenCalledTimes(1);
         expect(await appendMealChatReplyCard('cook', 1)).toBe(false);
-        expect(messages.map(message => message.type)).toEqual(['text', 'meal_card', 'text', 'text']);
-        expect(messages[2].content).toBe('好喝吗？');
+        expect(messages.map(message => message.type)).toEqual(['text', 'meal_card', 'meal_card', 'text', 'text']);
+        expect(messages.slice(1, 3).map(message => [message.content, message.metadata?.mealChat[0].itemIds])).toEqual([
+            ['饮食 · 苹果', ['apple']], ['饮食 · 牛奶', ['whole', 'skim']],
+        ]);
+        expect(messages[3].content).toBe('好喝吗？');
         expect(messages[1]).toMatchObject({ role: 'assistant', type: 'meal_card', metadata: { mealChatSourceId: 1 } });
         const { apiMessages } = ChatPrompts.buildMessageHistory(messages, 10, ctx.char, ctx.userProfile, []);
         expect(apiMessages[1]).toMatchObject({ role: 'assistant', content: expect.stringContaining('你已发送饮食确认卡') });
-        expect(placeMealCardsBeforeReplies(messages).map(message => message.id)).toEqual([1, 2, 3, 4]);
+        expect(placeMealCardsBeforeReplies(messages).map(message => message.id)).toEqual([1, 2, 3, 4, 5]);
         expect(loadMealPlannerState().inventory[0].quantity).toBe(3);
+    });
+
+    it('承接逗号分隔的食物清单，但不把后续的购买或计划识别为已吃', () => {
+        const noodles: PantryItem = { ...apple, id: 'pasta', name: '意面', unit: '份' };
+        expect(matchMealChat('我吃了一个苹果，两份意面，还有半盒牛奶', [apple, noodles, milk])).toEqual([
+            { food: '苹果', itemIds: ['apple'], portion: { quantity: 1, unit: '个' } },
+            { food: '意面', itemIds: ['pasta'], portion: { quantity: 2, unit: '份' } },
+            { food: '牛奶', itemIds: ['whole'], portion: { quantity: 0.5, unit: '盒' } },
+        ]);
+        for (const text of ['我吃了一个苹果，两份意面留着明天吃', '我吃了一个苹果，买了两份意面']) {
+            expect(matchMealChat(text, [apple, noodles]).map(match => match.food)).toEqual(['苹果']);
+        }
     });
 
     it('只给授权角色提供饮食指令，缺少本轮匹配时不能凭指令发卡', async () => {
