@@ -31,6 +31,7 @@ import {
     PantryCategory,
     PantryItem,
     saveMealPlannerState,
+    updateMealChatCharacter,
     type MealPlannerState,
 } from '../utils/mealPlanner';
 
@@ -481,7 +482,8 @@ const EatApp: React.FC = () => {
                                 <label className="block text-xs font-bold">私聊饮食管家
                                     <select value={state.settings.chatCharacterId || ''} onChange={event => {
                                         const chatCharacterId = event.target.value || undefined;
-                                        setState(prev => ({ ...prev, settings: { ...prev.settings, chatCharacterId } }));
+                                        void updateMealChatCharacter(() => chatCharacterId)
+                                            .catch(() => addToast('饮食管家授权未能保存，请重试', 'error'));
                                     }} className="mt-2 w-full rounded-xl bg-[#f5f3eb] px-4 py-3">
                                         <option value="">不授权</option>
                                         {characters.map(character => <option key={character.id} value={character.id}>{character.name}</option>)}

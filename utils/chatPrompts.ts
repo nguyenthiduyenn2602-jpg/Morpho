@@ -364,7 +364,7 @@ ${groupLogStr}\n`;
             }
         })();
 
-        // 7. 生活记录（档案 App）注入 — 总开关关闭时 buildLifeRecordInjection 直接返回 ''
+        // 7. 生活记录（档案 App）注入。饮食沿用「吃了吗」中的单独授权。
         const lifeRecordPromise: Promise<string> = buildLifeRecordInjection(char, userProfile.name)
             .catch(e => {
                 console.error('Failed to inject life record context:', e);
@@ -901,14 +901,30 @@ ${userProfile.name} 给你反馈时，别当成约束，当成信任——ta 在
         const userStartMessageId = (char.contextRangePolicyVersion || 0) >= 1
             ? char.contextUserStartMessageId
             : char.hideBeforeMessageId;
-        let effectiveHistory = messages.filter(m =>
-            (!userStartMessageId || m.id >= userStartMessageId) && !m.metadata?.mealChatConfirmation,
-        );
+        const visibleHistory = messages.filter(m => !userStartMessageId || m.id >= userStartMessageId);
+        let effectiveHistory = visibleHistory.filter(m => !m.metadata?.mealChatConfirmation);
         // Memory Palace: 过滤已被记忆宫殿处理过的消息（由向量记忆替代，节省 token）
         if (processedExcludeIds && processedExcludeIds.size > 0) {
             effectiveHistory = effectiveHistory.filter(m => !processedExcludeIds.has(m.id));
         }
         const historySlice = effectiveHistory.slice(-limit);
+        // A confirmation card belongs to its reply and must not take a slot from the user's messages.
+        const mealCardsByReply = new Map<number, string[]>();
+        let nextReplyId: number | undefined;
+        for (const message of visibleHistory.slice().reverse()) {
+            if (message.metadata?.mealChatConfirmation) {
+                const replyId = message.metadata.mealChatReplyId ?? nextReplyId;
+                if (replyId !== undefined) {
+                    const cards = mealCardsByReply.get(replyId) ?? [];
+                    cards.unshift(message.content);
+                    mealCardsByReply.set(replyId, cards);
+                }
+            } else if (message.role === 'assistant') {
+                nextReplyId = message.id;
+            } else if (message.role === 'user') {
+                nextReplyId = undefined;
+            }
+        }
         const charTz = resolveCharTimeZone(char);
 
         let timeGapHint = "";
@@ -929,7 +945,10 @@ ${userProfile.name} 给你反馈时，别当成约束，当成信任——ta 在
 
         return {
             apiMessages: historySlice.map((m, index) => {
-                let content: any = m.content;
+                const mealCards = mealCardsByReply.get(m.id);
+                let content: any = mealCards?.length
+                    ? `[你已发送饮食确认卡：${mealCards.join('、')}。是否扣除库存取决于用户的确认。]\n${m.content}`
+                    : m.content;
                 const timeStr = `[${ChatPrompts.formatDate(m.timestamp, charTz)}]`;
                 const sourceTag = (() => {
                     const source = m.metadata?.source;

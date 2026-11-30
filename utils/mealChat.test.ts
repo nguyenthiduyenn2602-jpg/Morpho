@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../types';
 import { DB } from './db';
 import { applyAssistantPostProcessing, type PostProcessCtx } from './applyAssistantPostProcessing';
+import { buildLifeRecordInjection, executeLifeDirectives } from './lifeRecords';
+import { ChatPrompts } from './chatPrompts';
 import { appendMealChatReplyCard, arrangeChatMeal, buildMealChatContext, completeQuotedMeal, confirmMealChat, isChatMealFinished, matchMealChat, mealChatReceiptKey, mealChatReplySource, mealChatSourceForTurn, mealChatStockQuantity, placeMealCardsBeforeReplies, requestedChatMeal } from './mealChat';
-import { emptyMealPlannerState, loadMealPlannerState, saveMealPlannerState, type PantryItem } from './mealPlanner';
+import { emptyMealPlannerState, loadMealPlannerState, MEAL_STORAGE_CHANGED, saveMealPlannerState, updateMealChatCharacter, type PantryItem } from './mealPlanner';
 
 const milk: PantryItem = { id: 'whole', name: '普通牛奶', category: '奶豆', quantity: 3, unit: '盒', expiresAt: '2026-11-24' };
 const skim: PantryItem = { ...milk, id: 'skim', name: '脱脂牛奶', expiresAt: '2026-12-03' };
@@ -23,7 +25,22 @@ afterEach(() => {
 });
 
 describe('私聊吃了没', () => {
-    it('私聊收到真实回复才生成卡片，卡片先于角色正文落库，重复处理不会多发', async () => {
+    it('两处授权共用单选设置，取消旧角色不会清掉新角色或改动库存', async () => {
+        prepareStorage();
+        const onChange = vi.fn();
+        window.addEventListener(MEAL_STORAGE_CHANGED, onChange);
+        await updateMealChatCharacter(() => 'first');
+        await updateMealChatCharacter(() => 'second');
+        await updateMealChatCharacter(current => current === 'first' ? undefined : current);
+        expect(loadMealPlannerState().settings.chatCharacterId).toBe('second');
+        expect(onChange).toHaveBeenCalledTimes(2);
+        await updateMealChatCharacter(current => current === 'second' ? undefined : current);
+        expect(loadMealPlannerState().settings.chatCharacterId).toBeUndefined();
+        expect(loadMealPlannerState().inventory).toEqual([milk, skim, apple]);
+        expect(onChange).toHaveBeenCalledTimes(3);
+    });
+
+    it.each(['', '[[LIFE:MEAL]]\n[[LIFE:MEAL]]\n'])('私聊饮食卡先于角色正文落库，重复处理不会多发（%j）', async (directive) => {
         prepareStorage();
         const state = loadMealPlannerState();
         saveMealPlannerState({ ...state, settings: { ...state.settings, chatCharacterId: 'cook' } });
@@ -42,6 +59,7 @@ describe('私聊吃了没', () => {
             messages.push({ ...message, timestamp: message.timestamp ?? id, id });
             return id;
         });
+        const sendCard = vi.fn(() => appendMealChatReplyCard('cook', 1));
         const ctx: PostProcessCtx = {
             char: { id: 'cook', name: '角色' } as PostProcessCtx['char'],
             userProfile: { name: '我' } as PostProcessCtx['userProfile'],
@@ -49,16 +67,37 @@ describe('私聊吃了没', () => {
             xhsCaches: { xsecTokenCache: new Map(), noteTitleCache: new Map(), commentUserIdCache: new Map(), commentParentIdCache: new Map() },
             api: { baseUrl: '', headers: {}, effectiveApi: { baseUrl: '', apiKey: '', model: '' } },
             hooks: { setMessages: vi.fn(), addToast: vi.fn() }, instantRender: true,
-            beforeReplyBubbles: () => appendMealChatReplyCard('cook', 1),
+            beforeReplyBubbles: sendCard,
         };
+        vi.spyOn(DB, 'getAllCharacters').mockResolvedValue([ctx.char]);
         await applyAssistantPostProcessing('', ctx);
         expect(save).not.toHaveBeenCalled();
-        await applyAssistantPostProcessing('好喝吗？\n下次再买。', ctx);
+        await applyAssistantPostProcessing(directive + '好喝吗？\n下次再买。', ctx);
+        expect(sendCard).toHaveBeenCalledTimes(1);
         expect(await appendMealChatReplyCard('cook', 1)).toBe(false);
         expect(messages.map(message => message.type)).toEqual(['text', 'meal_card', 'text', 'text']);
+        expect(messages[2].content).toBe('好喝吗？');
         expect(messages[1]).toMatchObject({ role: 'assistant', type: 'meal_card', metadata: { mealChatSourceId: 1 } });
+        const { apiMessages } = ChatPrompts.buildMessageHistory(messages, 10, ctx.char, ctx.userProfile, []);
+        expect(apiMessages[1]).toMatchObject({ role: 'assistant', content: expect.stringContaining('你已发送饮食确认卡') });
         expect(placeMealCardsBeforeReplies(messages).map(message => message.id)).toEqual([1, 2, 3, 4]);
         expect(loadMealPlannerState().inventory[0].quantity).toBe(3);
+    });
+
+    it('只给授权角色提供饮食指令，缺少本轮匹配时不能凭指令发卡', async () => {
+        prepareStorage();
+        const state = loadMealPlannerState();
+        saveMealPlannerState({ ...state, settings: { ...state.settings, chatCharacterId: 'cook' } });
+        const cook = { id: 'cook', name: '厨师' } as PostProcessCtx['char'];
+        const other = { ...cook, id: 'other' };
+        expect(await buildLifeRecordInjection(cook, '我')).toContain('[[LIFE:MEAL]]');
+        expect(await buildLifeRecordInjection(other, '我')).toBe('');
+        const sendMealCard = vi.fn();
+        const save = vi.spyOn(DB, 'saveMessage');
+        expect(await executeLifeDirectives('[[LIFE:MEAL]]\n好。', other, vi.fn(), sendMealCard)).toBe('好。');
+        expect(await executeLifeDirectives('[[LIFE:MEAL]]\n好。', cook, vi.fn())).toBe('好。');
+        expect(sendMealCard).not.toHaveBeenCalled();
+        expect(save).not.toHaveBeenCalled();
     });
 
     it('未说明时按一份，俩苹果和两盒牛奶各提取成两份库存单位', () => {

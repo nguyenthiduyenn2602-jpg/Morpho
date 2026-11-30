@@ -121,6 +121,22 @@ export const saveMealPlannerState = (state: MealPlannerState): void => {
     localStorage.setItem(MEAL_PLANNER_STORAGE_KEY, JSON.stringify({ ...state, plans: state.plans.slice(0, 14) }));
 };
 
+export function withMealStorageLock<T>(operation: () => T): Promise<T> {
+    return typeof navigator !== 'undefined' && navigator.locks
+        ? navigator.locks.request(MEAL_STORAGE_CHANGED, operation)
+        : Promise.resolve().then(operation);
+}
+
+export function updateMealChatCharacter(select: (current: string | undefined) => string | undefined): Promise<void> {
+    return withMealStorageLock(() => {
+        const state = loadMealPlannerState();
+        const chatCharacterId = select(state.settings.chatCharacterId);
+        if (chatCharacterId === state.settings.chatCharacterId) return;
+        saveMealPlannerState({ ...state, settings: { ...state.settings, chatCharacterId } });
+        window.dispatchEvent(new Event(MEAL_STORAGE_CHANGED));
+    });
+}
+
 const clampNumber = (value: unknown, min: number, max: number, fallback: number): number => {
     const number = Number(value);
     return Number.isFinite(number) ? Math.max(min, Math.min(max, Math.round(number))) : fallback;

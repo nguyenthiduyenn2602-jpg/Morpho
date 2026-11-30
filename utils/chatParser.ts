@@ -81,6 +81,7 @@ export const ChatParser = {
         charName: string,
         addToast: (msg: string, type: 'info'|'success'|'error') => void,
         musicHooks?: MusicActionHooks,
+        sendMealCard?: () => Promise<void>,
     ) => {
         let content = aiContent;
 
@@ -296,14 +297,14 @@ export const ChatParser = {
         }
         content = content.replace(scheduleRegex, '').trim();
 
-        // LIFE — 生活记录代记（生理期/药盒/记账/锻炼）。开关校验、去重、写库、落 life_card
-        // 都在 lifeRecords.ts 里；这里只负责取角色档案。取不到就只剥 tag（静默丢弃）。
+        // LIFE — 生活记录代记（含饮食确认卡）。开关校验、去重和写库由各记录模块处理。
+        // 这里只负责取角色档案。取不到就只剥 tag（静默丢弃）。
         if (content.includes('[[LIFE:')) {
             try {
                 const chars = await DB.getAllCharacters();
                 const charProfile = chars.find(c => c.id === charId);
                 content = charProfile
-                    ? await executeLifeDirectives(content, charProfile, addToast)
+                    ? await executeLifeDirectives(content, charProfile, addToast, sendMealCard)
                     : content.replace(/\[\[LIFE:[^\]]*\]\]/g, '').trim();
             } catch (e) {
                 console.error('[LifeRecord] parse failed:', e);

@@ -2,12 +2,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useOS } from '../../context/OSContext';
 import { DB } from '../../utils/db';
-import { BankTransaction, LifeRecord, LifeRecordModule, LifeRecordSettings, MedPlan } from '../../types';
+import { AppID, BankTransaction, LifeRecord, LifeRecordModule, LifeRecordSettings, MedPlan } from '../../types';
 import {
     DEFAULT_CYCLE_LENGTH, DEFAULT_PERIOD_LENGTH, computePeriodStatus, getPeriodIntervals,
     isMedPlanDueToday, lifeAddDays, medFreqLabel, weekStartOf,
 } from '../../utils/lifeRecords';
 import { useLocalDateKey } from '../../hooks/useLocalDateKey';
+import { loadMealPlannerState, MEAL_STORAGE_CHANGED } from '../../utils/mealPlanner';
 
 /**
  * 档案 App「生活记录」面板 —— 复古优雅浅色系，但四个模块各有独立版式：
@@ -40,7 +41,9 @@ const iconStroke = (accent: string): React.SVGProps<SVGSVGElement> => ({
     width: 17, height: 17,
 });
 
-const THEMES: Record<LifeRecordModule, ModuleTheme> = {
+type LifeRecordTab = LifeRecordModule | 'meal';
+
+const THEMES: Record<LifeRecordTab, ModuleTheme> = {
     period: {
         cn: '生理期', en: 'CYCLE', accent: '#a34a5e', deep: '#7d3646', soft: '#e7c3ca',
         paper: 'linear-gradient(160deg,#fdf8f6 0%,#faeef0 100%)',
@@ -60,6 +63,11 @@ const THEMES: Record<LifeRecordModule, ModuleTheme> = {
         cn: '锻炼', en: 'TRAINING', accent: '#5d7345', deep: '#465936', soft: '#ccd8b6',
         paper: 'linear-gradient(160deg,#f9fbf3 0%,#eef4e2 100%)',
         icon: <svg {...iconStroke('#5d7345')}><path d="M7 8v8M4.5 10v4M17 8v8M19.5 10v4M7 12h10" /></svg>,
+    },
+    meal: {
+        cn: '饮食', en: 'MEALS', accent: '#65714a', deep: '#485537', soft: '#d4dbc2',
+        paper: 'linear-gradient(160deg,#fafbf2 0%,#eef1e4 100%)',
+        icon: <svg {...iconStroke('#65714a')}><path d="M3 12h18a9 9 0 0 1-18 0ZM9 21h6M8 8c0-1.5 2-1.5 2-3M13 8c0-1.5 2-1.5 2-3" /></svg>,
     },
 };
 
@@ -167,16 +175,16 @@ const useLongPress = (onLongPress: () => void, ms = 600) => {
 };
 
 const ModuleTab: React.FC<{
-    module: LifeRecordModule;
+    module: LifeRecordTab;
     active: boolean;
     onSelect: () => void;
-    onRequestHide: () => void;
+    onRequestHide?: () => void;
 }> = ({ module, active, onSelect, onRequestHide }) => {
     const theme = THEMES[module];
-    const longPress = useLongPress(onRequestHide);
+    const longPress = useLongPress(() => onRequestHide?.());
     return (
         <button
-            {...longPress}
+            {...(onRequestHide ? longPress : {})}
             onClick={onSelect}
             className="flex-1 select-none touch-manipulation flex flex-col items-center gap-1 pt-2.5 pb-2 rounded-[4px] transition-all active:scale-[0.97]"
             style={active ? {
@@ -204,9 +212,50 @@ const ModuleTab: React.FC<{
 
 // ─── 主面板 ───
 
+const MealLifePanel: React.FC = () => {
+    const { characters, openApp } = useOS();
+    const [state, setState] = useState(loadMealPlannerState);
+    useEffect(() => {
+        const refresh = () => setState(loadMealPlannerState());
+        window.addEventListener(MEAL_STORAGE_CHANGED, refresh);
+        window.addEventListener('storage', refresh);
+        return () => {
+            window.removeEventListener(MEAL_STORAGE_CHANGED, refresh);
+            window.removeEventListener('storage', refresh);
+        };
+    }, []);
+    const cook = characters.find(character => character.id === state.settings.chatCharacterId);
+    const confirmed = Object.entries(state.chatConsumption || {})
+        .flatMap(([key, receipt]) => 'name' in receipt && !receipt.purchase ? [{ key, ...receipt }] : [])
+        .sort((a, b) => (b.recordedAt ?? 0) - (a.recordedAt ?? 0))
+        .slice(0, 14);
+
+    return (
+        <TicketCard theme={THEMES.meal}>
+            <SectionHead theme={THEMES.meal} cn="饮食管家" en="MEALS" />
+            <p className="text-xs leading-relaxed" style={{ color: INK }}>
+                {cook ? `已授权 ${cook.name} 在私聊发送饮食确认卡。` : '在神经链接的角色资料中勾选「饮食」，就能在私聊收到饮食确认卡。'}
+            </p>
+            <button type="button" onClick={() => openApp(AppID.Eat)} className="mt-2 text-xs font-bold underline"
+                style={{ color: THEMES.meal.deep }}>打开吃了吗</button>
+            <h3 className="mt-4 text-xs font-bold" style={{ color: THEMES.meal.deep }}>最近确认的饮食</h3>
+            {confirmed.length ? (
+                <ul className="mt-1 divide-y divide-[#d4dbc2] text-[11px]" style={{ color: INK }}>
+                    {confirmed.map(receipt => (
+                        <li key={receipt.key} className="flex items-center gap-2 py-1.5">
+                            <span className="flex-1 break-words">{receipt.name} · {receipt.quantity}{receipt.unit}</span>
+                            {receipt.recordedAt && <time>{new Date(receipt.recordedAt).toLocaleDateString('zh-CN')}</time>}
+                        </li>
+                    ))}
+                </ul>
+            ) : <p className="mt-1 text-[11px]" style={{ color: FADE }}>还没有确认过饮食卡片。</p>}
+        </TicketCard>
+    );
+};
+
 const LifeRecordPanel: React.FC = () => {
     const { addToast } = useOS();
-    const [tab, setTab] = useState<LifeRecordModule>('period');
+    const [tab, setTab] = useState<LifeRecordTab>('period');
     const [records, setRecords] = useState<LifeRecord[]>([]);
     const [plans, setPlans] = useState<MedPlan[]>([]);
     const [settings, setSettings] = useState<LifeRecordSettings | null>(null);
@@ -241,7 +290,7 @@ const LifeRecordPanel: React.FC = () => {
     const visibleModules = useMemo(() => MODULE_ORDER.filter(m => !hiddenModules.includes(m)), [hiddenModules]);
 
     useEffect(() => {
-        if (hiddenModules.includes(tab) && visibleModules.length > 0) setTab(visibleModules[0]);
+        if (tab !== 'meal' && hiddenModules.includes(tab)) setTab(visibleModules[0] ?? 'meal');
     }, [hiddenModules, tab, visibleModules]);
 
     const confirmHide = async (m: LifeRecordModule) => {
@@ -492,27 +541,21 @@ const LifeRecordPanel: React.FC = () => {
 
     return (
         <div className="space-y-4">
-            {visibleModules.length > 0 && (
-                <div className="flex gap-1.5 rounded-[6px] p-1.5"
-                    style={{ background: '#f2ede4', border: '1px solid #e5ddcd', boxShadow: 'inset 0 1px 3px #0000000a' }}>
-                    {visibleModules.map(m => (
-                        <ModuleTab
-                            key={m}
-                            module={m}
-                            active={tab === m}
-                            onSelect={() => setTab(m)}
-                            onRequestHide={() => setHideCandidate(m)}
-                        />
-                    ))}
-                </div>
-            )}
+            <div className="flex gap-1 rounded-[6px] p-1.5"
+                style={{ background: '#f2ede4', border: '1px solid #e5ddcd', boxShadow: 'inset 0 1px 3px #0000000a' }}>
+                {visibleModules.map(m => (
+                    <ModuleTab
+                        key={m}
+                        module={m}
+                        active={tab === m}
+                        onSelect={() => setTab(m)}
+                        onRequestHide={() => setHideCandidate(m)}
+                    />
+                ))}
+                <ModuleTab module="meal" active={tab === 'meal'} onSelect={() => setTab('meal')} />
+            </div>
 
-            {visibleModules.length === 0 && (
-                <LedgerCard theme={THEMES.expense} className="text-center py-10">
-                    <div className="text-2xl mb-2" style={{ color: FAINT }}>❧</div>
-                    <p className="text-xs" style={{ fontFamily: SERIF, color: FADE }}>所有功能均已隐藏</p>
-                </LedgerCard>
-            )}
+            {tab === 'meal' && <MealLifePanel />}
 
             {/* ═══ 生理期 ═══ */}
             {tab === 'period' && visibleModules.includes('period') && (
@@ -939,7 +982,7 @@ const LifeRecordPanel: React.FC = () => {
             <div className="text-center space-y-1 pb-1">
                 <p className="text-[9px] italic leading-relaxed px-4" style={{ color: FAINT, fontFamily: SERIF }}>
                     想让某个角色「隐约知道」这些，去神经链接里打开对应角色的「生活记录注入」；
-                    <br />长按上方页签，可隐藏你不需要的功能。
+                    <br />饮食可在角色资料中单独授权。其余页签可长按隐藏。
                 </p>
                 {hiddenModules.length > 0 && (
                     <button

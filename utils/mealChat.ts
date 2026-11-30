@@ -1,6 +1,6 @@
 import type { APIConfig, Message } from '../types';
 import { DB } from './db';
-import { generateDailyMealPlan, loadMealPlannerState, MEAL_STORAGE_CHANGED, saveMealPlannerState, type PantryItem } from './mealPlanner';
+import { generateDailyMealPlan, loadMealPlannerState, MEAL_STORAGE_CHANGED, saveMealPlannerState, withMealStorageLock, type PantryItem } from './mealPlanner';
 
 export interface MealChatMatch {
     food: string;
@@ -75,11 +75,6 @@ export function requestedChatMeal(text: string): string | undefined {
 
 export const isChatMealFinished = (text: string) =>
     /^(?:(?:我|这顿|刚|已经|刚刚|终于|也|都|照着.{1,12})\s*)*(?:吃完(?:了|啦|咯)?|吃好(?:了|啦)|用餐完成)[\s。！!～~～，,]*$/.test(text.trim());
-
-const withMealStorageLock = <T,>(operation: () => T): Promise<T> =>
-    typeof navigator !== 'undefined' && navigator.locks
-        ? navigator.locks.request(MEAL_STORAGE_CHANGED, operation)
-        : Promise.resolve().then(operation);
 
 export async function arrangeChatMeal(api: APIConfig, charId: string, date: string, type: string, request: string) {
     const { settings, inventory } = loadMealPlannerState();

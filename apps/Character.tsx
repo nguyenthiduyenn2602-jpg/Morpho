@@ -27,6 +27,7 @@ import { toMountedWorldbook } from '../utils/worldbook';
 import { stripSensitiveCardFields } from '../utils/characterCard';
 import { confirmExportSafety } from '../utils/exportGuard';
 import { sortCharacterGroups, GROUP_FILTER_UNGROUPED } from '../components/character/CharacterGroupFilter';
+import { loadMealPlannerState, MEAL_PLANNER_STORAGE_KEY, MEAL_STORAGE_CHANGED, updateMealChatCharacter } from '../utils/mealPlanner';
 
 // ── 神经链接 · 列表页视觉件（淡紫留白风）────────────────────
 // 之前的「星点 + 玻璃饰带 + 华丽头像框」看久了眼花、低端机也重绘卡。
@@ -79,6 +80,47 @@ const CharacterCard: React.FC<{
         </button>
     </div>
 );
+
+const MealChatAuthorizationSwitch: React.FC<{ charId: string }> = ({ charId }) => {
+  const { addToast } = useOS();
+  const [selectedId, setSelectedId] = useState(() => loadMealPlannerState().settings.chatCharacterId);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+      const refresh = () => setSelectedId(loadMealPlannerState().settings.chatCharacterId);
+      const onStorage = (event: StorageEvent) => {
+          if (event.key === MEAL_PLANNER_STORAGE_KEY || event.key === null) refresh();
+      };
+      window.addEventListener(MEAL_STORAGE_CHANGED, refresh);
+      window.addEventListener('storage', onStorage);
+      return () => {
+          window.removeEventListener(MEAL_STORAGE_CHANGED, refresh);
+          window.removeEventListener('storage', onStorage);
+      };
+  }, []);
+  const enabled = selectedId === charId;
+  const change = async (checked: boolean) => {
+      setSaving(true);
+      try {
+          await updateMealChatCharacter(current => checked ? charId : current === charId ? undefined : current);
+          setSelectedId(loadMealPlannerState().settings.chatCharacterId);
+      } catch {
+          addToast('饮食管家授权未能保存，请重试', 'error');
+      } finally {
+          setSaving(false);
+      }
+  };
+  return (
+      <label className="border-t border-slate-100 pt-3 flex items-center justify-between gap-3">
+          <span>
+              <span className="block text-xs font-bold text-slate-700">饮食</span>
+              <span className="block text-[10px] text-slate-400 mt-0.5 leading-relaxed">授权此角色发送饮食确认卡。同一时间只选一位。</span>
+          </span>
+          <input type="checkbox" role="switch" aria-label="授权此角色担任饮食管家"
+              className="h-5 w-5 shrink-0 accent-rose-500 disabled:opacity-50"
+              checked={enabled} disabled={saving} onChange={event => void change(event.currentTarget.checked)} />
+      </label>
+  );
+};
 
 const Character: React.FC = () => {
   const { closeApp, openApp, characters, activeCharacterId, setActiveCharacterId, addCharacter, updateCharacter, deleteCharacter, characterGroups, createCharacterGroup, renameCharacterGroup, deleteCharacterGroup, apiConfig, addToast, userProfile, worldbooks, addWorldbook } = useOS();
@@ -1417,7 +1459,7 @@ ${isInitialGeneration ? `
                                </div>
                            </div>
 
-                           {/* 生活记录注入：总开关 + 4 个模块小开关（数据在档案 App「生活记录」里维护） */}
+                           {/* 生活记录注入与独立授权的饮食记录 */}
                            <div className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 space-y-4">
                                <div>
                                    <label className="text-[10px] font-bold text-rose-500 uppercase tracking-widest block">生活记录注入</label>
@@ -1429,7 +1471,7 @@ ${isInitialGeneration ? `
                                    <div className="flex items-center justify-between gap-3">
                                        <div className="min-w-0">
                                            <p className="text-xs font-bold text-slate-700">总开关</p>
-                                           <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">默认关。关闭时不注入任何生活记录内容，连代记指令的用法都不会教给角色。</p>
+                                           <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">默认关，控制下方四项生活记录。饮食可单独勾选。</p>
                                        </div>
                                        <button
                                            onClick={() => handleChange('lifeRecordEnabled', !formData.lifeRecordEnabled)}
@@ -1462,6 +1504,7 @@ ${isInitialGeneration ? `
                                        </div>
                                    ))}
                                </div>
+                               <MealChatAuthorizationSwitch charId={formData.id} />
                            </div>
 
                            <div className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 space-y-3">

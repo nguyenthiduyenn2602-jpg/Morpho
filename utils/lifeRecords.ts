@@ -5,6 +5,9 @@ import {
     LifeRecordSettings, MedPlan, Message,
 } from '../types';
 import { addLocalDays, getLocalDateKey } from './localDate';
+import { loadMealPlannerState } from './mealPlanner';
+
+const MEAL_LIFE_INSTRUCTION = '\n**饮食（吃了吗）**：你是 TA 授权的饮食管家，可以在私聊发「饮食」确认卡。TA 本轮明确说吃了或喝了家中存货时，单独一行输出 `[[LIFE:MEAL]]`，然后继续自然聊天。系统依据 TA 本轮原话匹配冰箱和数量，仅匹配到库存才发卡，TA 确认后才扣除。外卖、现买现吃、买回来的食材、还没吃的计划和历史消息不用代记。不要把这条指令念出来，也不要在确认前说已经扣了库存。\n';
 
 /**
  * 生活记录（档案 App：生理期 / 药盒 / 记账 / 锻炼）
@@ -277,18 +280,20 @@ const MEDICAL_TONE_GUIDE = `**关于健康话题的分寸**：
 
 /**
  * 构建「生活记录」system prompt section。
- * 总开关关闭返回 ''（连指令说明都不给角色看）。
+ * 饮食沿用「吃了吗」单独授权。总开关仅控制其他生活记录。
  * 会顺带取走该角色名下的否决反馈（注入一次后清除 pendingFeedback）。
  */
 export const buildLifeRecordInjection = async (char: CharacterProfile, userName: string): Promise<string> => {
-    if (!isLifeRecordOn(char)) return '';
+    const mealInstruction = loadMealPlannerState().settings.chatCharacterId === char.id ? MEAL_LIFE_INSTRUCTION : '';
+    const mealOnly = mealInstruction ? `\n### ${userName} 的生活记录\n${mealInstruction}` : '';
+    if (!isLifeRecordOn(char)) return mealOnly;
     const today = lifeToday();
 
     // 全局隐藏优先级高于角色小开关：隐藏的模块数据、指令说明、医疗引导一律不注入
     const settings = await DB.getLifeRecordSettings().catch(() => null);
     const hidden = getHiddenLifeModules(settings);
     const moduleActive = (m: LifeRecordModule) => isLifeModuleOn(char, m) && !hidden.has(m);
-    if (!(['period', 'med', 'expense', 'exercise'] as LifeRecordModule[]).some(moduleActive)) return '';
+    if (!(['period', 'med', 'expense', 'exercise'] as LifeRecordModule[]).some(moduleActive)) return mealOnly;
 
     const [records, plans, txs] = await Promise.all([
         DB.getAllLifeRecords().catch(() => [] as LifeRecord[]),
@@ -323,6 +328,8 @@ export const buildLifeRecordInjection = async (char: CharacterProfile, userName:
         s += `TA 只是暗示、开玩笑、或在说过去 / 别人的事时，一律不要记录。记录成功后系统会插入一张卡片，TA 可以确认或否决；被否决说明你理解错了。平时不要把这些指令挂在嘴边，也不要替 TA 补记你只是猜测的事。\n`;
         s += `**一件事只记一次**：上面摘要里已经出现的状态（如「生理期第 N 天」「今日已练」「✓已服」、已列出的支出）都说明这件事**已经记过了**——不要再输出指令重复记，也不要因为翻到 TA 之前提过这件事就补记。聊天记录里出现过的 [生活记录：…] 卡片就是你之前记的。只有 TA 明确说**又**发生了新的一次（比如「晚上又跑了一次」），才再记一条。\n`;
     }
+
+    s += mealInstruction;
 
     // 否决反馈（一次性）：上次代记被用户否决 → 告诉角色它弄错了，注入后即清除
     const pendingFb = records.filter(r => r.recordedBy === char.id && r.reviewStatus === 'rejected' && r.pendingFeedback);
@@ -443,6 +450,7 @@ export const executeLifeDirectives = async (
     aiContent: string,
     char: CharacterProfile,
     addToast: (msg: string, type: 'info' | 'success' | 'error') => void,
+    sendMealCard?: () => Promise<void>,
 ): Promise<string> => {
     let content = aiContent;
     if (!content.includes('[[LIFE:')) return content;
@@ -451,12 +459,16 @@ export const executeLifeDirectives = async (
     let executed = 0;
     const MAX_PER_MESSAGE = 4; // 防 LLM 发疯连打十几条
     // 全局隐藏的模块：即使角色开关全开也静默丢弃（用户长按隐藏 = 不想看到这类内容）
-    const hidden = getHiddenLifeModules(await DB.getLifeRecordSettings().catch(() => null));
+    const hidden = isLifeRecordOn(char) ? getHiddenLifeModules(await DB.getLifeRecordSettings().catch(() => null)) : new Set<LifeRecordModule>();
 
     let m: RegExpMatchArray | null;
     while ((m = content.match(LIFE_TAG_RE)) !== null) {
         const [tag, verb, argStr] = m;
         content = content.replace(tag, '').trim();
+        if (verb === 'MEAL') {
+            if (!argStr && sendMealCard && loadMealPlannerState().settings.chatCharacterId === char.id) await sendMealCard();
+            continue;
+        }
         if (!isLifeRecordOn(char) || executed >= MAX_PER_MESSAGE) continue;
 
         const args = argStr ? argStr.split('|').slice(1).map(s => s.trim()) : [];
