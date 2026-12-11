@@ -66,7 +66,6 @@ export const UpdateNotificationPopup: React.FC<{onClose: () => void}> = ({onClos
                     <p className="mt-1 text-slate-600">好感达到 25 点「熟悉」，解锁近期连接人数、次数和记录。达到 50 点「暧昧」，解锁其他来客留下的印象标签。</p>
                 </div>
             </div>
-            <p className="mt-4 text-xs leading-5 text-slate-500">匹配前勾选「必须是纯情人设」，TA 的历史连接人数和次数都是 0。</p>
             <button type="button" onClick={view} className="morpho-release-primary mt-5 w-full rounded-2xl py-3 text-sm font-bold text-white">查看完整更新说明</button>
             <button type="button" onClick={close} className="mt-2 w-full py-3 text-xs text-slate-500">知道啦，继续使用</button>
             <p className="mt-1 text-center text-[10px] text-slate-400">这份小更新，留在使用帮助里等你回看</p>
