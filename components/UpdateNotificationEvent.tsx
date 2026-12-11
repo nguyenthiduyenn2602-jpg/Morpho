@@ -55,19 +55,18 @@ export const UpdateNotificationPopup: React.FC<{onClose: () => void}> = ({onClos
         <section role="dialog" aria-modal="true" aria-labelledby="morpho-release-title" className="morpho-release-sheet w-full max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl p-6 text-slate-800">
             <div className="morpho-release-stamp" aria-hidden="true">🦋</div><p className="text-xs font-bold tracking-widest morpho-release-kicker">MORPHO · {MORPHO_RELEASE.date}</p>
             <h2 id="morpho-release-title" className="mt-3 text-xl font-bold">{MORPHO_RELEASE.title}</h2>
-            <p className="morpho-release-intro">天冷了，今天想吃点什么？</p>
+            <p className="morpho-release-intro">刚认识的那位，平时都在想些什么？</p>
             <div className="morpho-release-cards mt-5 space-y-4 text-sm leading-6">
                 <div>
-                    <h3 className="font-bold">🍲 吃了什么，私聊里说一声</h3>
-                    <p className="mt-1 text-slate-600">授权一位角色后，吃过的东西匹配到冰箱库存，他会在下一轮回复开头发「饮食」卡片。点确认才扣库存。外卖和顺手买的零食照常聊。</p>
+                    <h3 className="font-bold">点头像，逛逛 TA 的主页</h3>
+                    <p className="mt-1 text-slate-600">匹配后可以看网名、年龄、星座、个签和最近动态。头像由角色设定生成，可能是一幅小小的像素画，也可能是一个纯色。</p>
                 </div>
                 <div>
-                    <h3 className="font-bold">🧺 入库手动记，花销归记账本</h3>
-                    <p className="mt-1 text-slate-600">新买的食材目前仍要在冰箱里手动添加。两边各记各的，饮食卡片不会触发记账。</p>
+                    <h3 className="font-bold">熟悉一点，再多看一页</h3>
+                    <p className="mt-1 text-slate-600">好感达到 25 点「熟悉」，解锁近期连接人数、次数和记录。达到 50 点「暧昧」，解锁其他来客留下的印象标签。</p>
                 </div>
             </div>
-            <p className="mt-4 text-xs leading-5 text-slate-500">肉类、水饺、意面等建议按「份」入库。水果按「个」或「份」都可以，拜托角色记录时，尽量用和冰箱里一样的量词。</p>
-            <p className="mt-2 text-xs leading-5 font-bold morpho-release-kicker">祝你在冬日健康饮食。❄️</p>
+            <p className="mt-4 text-xs leading-5 text-slate-500">匹配前勾选「必须是纯情人设」，TA 的历史连接人数和次数都是 0。</p>
             <button type="button" onClick={view} className="morpho-release-primary mt-5 w-full rounded-2xl py-3 text-sm font-bold text-white">查看完整更新说明</button>
             <button type="button" onClick={close} className="mt-2 w-full py-3 text-xs text-slate-500">知道啦，继续使用</button>
             <p className="mt-1 text-center text-[10px] text-slate-400">这份小更新，留在使用帮助里等你回看</p>

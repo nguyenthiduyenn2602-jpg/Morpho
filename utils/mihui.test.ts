@@ -14,6 +14,9 @@ import {
     normalizeMihuiReply,
     normalizeMihuiGaze,
     normalizeMihuiTuning,
+    normalizeMihuiSocial,
+    mihuiAvatarColor,
+    mihuiSocialAccess,
     normalizePersona,
     pickMihuiFamiliar,
     planMihuiGaze,
@@ -23,6 +26,13 @@ import {
 } from './mihui';
 
 describe('mihui core', () => {
+    it('unlocks connections at familiarity and impressions at flirtation', () => {
+        expect(mihuiSocialAccess(24)).toEqual({ connections: false, impressions: false });
+        expect(mihuiSocialAccess(25)).toEqual({ connections: true, impressions: false });
+        expect(mihuiSocialAccess(49)).toEqual({ connections: true, impressions: false });
+        expect(mihuiSocialAccess(50)).toEqual({ connections: true, impressions: true });
+    });
+
     it('extracts fenced or surrounded json', () => {
         expect(extractJsonObject('说明 {"name":"阿青","age":28} 结束').name).toBe('阿青');
         expect(extractJsonObject('```json\n{"name":"小林"}\n```').name).toBe('小林');
@@ -43,6 +53,37 @@ describe('mihui core', () => {
         const p = normalizePersona({ name: 'A', age: 12 }, { ...DEFAULT_MIHUI_PREFERENCES, ageMin: 24, ageMax: 32 });
         expect(p.age).toBe(24);
         expect(p.greeting.length).toBeGreaterThan(0);
+    });
+
+    it('keeps public profile data with the character and forces pure matches to have no history', () => {
+        const raw = { name: '阿青', social: {
+            zodiac: '双子座', signature: '晚点见',
+            posts: [{ daysAgo: 2, text: '夜里散步' }, { daysAgo: 0, text: '买了花' }],
+            connectionPeople: 12, connectionCount: 18,
+            connections: [{ daysAgo: 1, nickname: '深夜来客', note: '再次连接' }],
+            impressions: ['健谈', '健谈', '夜猫子'],
+        } };
+        expect(normalizePersona(raw, DEFAULT_MIHUI_PREFERENCES).social).toMatchObject({
+            zodiac: '双子座', signature: '晚点见', posts: [{ text: '买了花' }, { text: '夜里散步' }],
+            connectionPeople: 12, connectionCount: 18, impressions: ['健谈', '夜猫子'],
+        });
+        for (const preference of [{ pureOnly: true }, { custom: '必须是纯情人设' }]) {
+            expect(normalizePersona(raw, { ...DEFAULT_MIHUI_PREFERENCES, ...preference }).social).toMatchObject({
+                signature: '晚点见', connectionPeople: 0, connectionCount: 0, connections: [], impressions: [],
+            });
+        }
+    });
+
+    it('accepts only the small pixel format and has a stable solid-color fallback', () => {
+        const color = '#714458';
+        const palette = ['#111111', '#222222', '#333333'];
+        const pixels = Array(8).fill('00123000');
+        expect(normalizeMihuiSocial({ avatar: { color, palette, pixels } }, '阿青', false).avatar).toEqual({ color, palette, pixels });
+        expect(normalizeMihuiSocial({ avatar: { color, palette, pixels: ['bad'] } }, '阿青', false).avatar)
+            .toEqual({ color, palette: [], pixels: [] });
+        expect(normalizeMihuiSocial({ avatar: { color: 'url(https://example.invalid)' } }, '阿青', false).avatar).toBeUndefined();
+        expect(mihuiAvatarColor('match-1')).toMatch(/^#[0-9a-f]{6}$/);
+        expect(mihuiAvatarColor('match-1')).toBe(mihuiAvatarColor('match-1'));
     });
 
     it('normalizes persisted tuning and turns both controls into prompt rules', () => {

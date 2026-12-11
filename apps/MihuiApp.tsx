@@ -24,6 +24,7 @@ import {
     X,
 } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
+import MihuiSocialSheet, { MihuiPixelAvatar } from '../components/MihuiSocialSheet';
 import { AppID, type CharacterExportData, type CharacterProfile } from '../types';
 import { processImage } from '../utils/file';
 import { DB } from '../utils/db';
@@ -195,7 +196,7 @@ const MihuiApp: React.FC = () => {
         const avatar = displayAvatar(session, messageTimestamp);
         return avatar
             ? <img src={avatar} alt={displayName(session)} className={`${size} shrink-0 rounded-full border border-white object-cover shadow-sm`} />
-            : <PlaceholderAvatar size={size} />;
+            : <MihuiPixelAvatar session={session} size={size} />;
     };
 
     useEffect(() => saveMihuiState(state), [state]);
@@ -966,6 +967,12 @@ const MihuiApp: React.FC = () => {
                     </section>
                 ))}
 
+                <label className="flex items-center gap-2 rounded-2xl border border-[var(--mh-border)] bg-[var(--mh-panel)] px-4 py-3 text-xs font-bold text-[var(--mh-text)]">
+                    <input type="checkbox" className="h-4 w-4 accent-[var(--mh-accent)]"
+                        checked={draftPrefs.pureOnly === true} onChange={event => patchPreferences('pureOnly', event.currentTarget.checked)} />
+                    必须是纯情人设
+                </label>
+
                 <section>
                     <label className="text-xs font-black text-slate-600">其他想说的</label>
                     <textarea className={`${fieldClass} mt-2 min-h-28 resize-none`} value={draftPrefs.custom} onChange={e => patchPreferences('custom', e.target.value)} placeholder="任何不适合塞进标签里的偏好、雷区或灵感……" />
@@ -980,40 +987,9 @@ const MihuiApp: React.FC = () => {
 
     const renderProfileSheet = () => {
         if (!activeSession || !showProfile) return null;
-        const p = activeSession.persona;
-        const hiddenFamiliar = activeSession.familiar && !activeSession.familiar.revealedAt;
-        const revealedFamiliar = activeSession.familiar?.revealedAt;
-        return (
-            <div className="absolute inset-0 z-40 bg-black/35 backdrop-blur-sm flex items-end" onClick={() => setShowProfile(false)}>
-                <div className="w-full max-h-[82%] overflow-y-auto rounded-t-[2.25rem] bg-[var(--mh-bg)] p-6 pb-10 shadow-2xl" onClick={e => e.stopPropagation()}>
-                    <div className="flex items-start justify-between">
-                        <div className="flex items-center gap-3">
-                            {renderSessionAvatar(activeSession, 'w-20 h-20')}
-                            <div><h3 className="text-2xl font-black text-slate-800">{displayName(activeSession)}</h3><p className="mt-1 text-xs text-slate-400">{revealedFamiliar ? `曾用化名 ${p.name}` : `${p.age}岁 · ${p.gender} · ${p.city}`}</p></div>
-                        </div>
-                        <button onClick={() => setShowProfile(false)} className="w-10 h-10 rounded-full bg-[var(--mh-panel)] grid place-items-center text-[var(--mh-muted)]"><X size={20} /></button>
-                    </div>
-                    {hiddenFamiliar ? (
-                        <div className="mt-6 rounded-2xl border border-[var(--mh-border)] bg-[var(--mh-panel)] p-6 text-center">
-                            <Question size={28} className="mx-auto text-[#bd8d9d]" />
-                            <p className="mt-3 font-black text-slate-700">对方暂未公开更多资料</p>
-                            <p className="mt-1 text-xs leading-5 text-slate-400">先聊聊看，也许会发现一点熟悉的痕迹。</p>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="mt-6 grid grid-cols-2 gap-3 text-sm">
-                                <div className="rounded-2xl bg-[var(--mh-panel)] p-4"><p className="text-[10px] font-bold text-[var(--mh-accent)]">职业</p><p className="mt-1 font-bold text-slate-700">{p.occupation}</p></div>
-                                <div className="rounded-2xl bg-[var(--mh-panel)] p-4"><p className="text-[10px] font-bold text-[var(--mh-accent)]">关系倾向</p><p className="mt-1 font-bold text-slate-700">{p.relationshipIntent}</p></div>
-                            </div>
-                            {[[ '外貌印象', p.appearance ], [ '性格', p.personality ], [ '相处方式', p.socialStyle ], [ '个人背景', p.background ]].map(([label, value]) => (
-                                <div key={label} className="mt-3 rounded-2xl bg-[var(--mh-panel)] p-4"><p className="text-[10px] font-bold text-[var(--mh-accent)]">{label}</p><p className="mt-1 text-sm leading-6 text-slate-600">{value}</p></div>
-                            ))}
-                        </>
-                    )}
-                    <button onClick={removeSession} className="mt-6 w-full rounded-2xl border border-rose-100 bg-rose-50 py-3 text-sm font-bold text-rose-500">结束这次匹配</button>
-                </div>
-            </div>
-        );
+        return <MihuiSocialSheet key={activeSession.id} session={activeSession}
+            name={displayName(activeSession)} avatar={renderSessionAvatar(activeSession, 'h-16 w-16')}
+            onClose={() => setShowProfile(false)} onRemove={removeSession} />;
     };
 
     const renderGraduation = () => {
@@ -1299,7 +1275,7 @@ const MihuiApp: React.FC = () => {
         return (
             <>
                 <div className="px-4 pb-3 border-b border-[var(--mh-border)] bg-[var(--mh-panel)] backdrop-blur-xl shrink-0">
-                    <button onClick={() => setShowProfile(true)} className="w-full flex items-center gap-3 text-left">
+                    <button onClick={() => setShowProfile(true)} aria-label={`查看${displayName(activeSession)}的社交主页`} className="w-full flex items-center gap-3 text-left">
                         {renderSessionAvatar(activeSession, 'w-12 h-12')}
                         <div className="min-w-0 flex-1"><p className="font-black text-slate-800">{displayName(activeSession)}</p><p className="mt-0.5 text-[10px] text-slate-400">{isRevealed(activeSession) ? `曾用化名 ${p.name}` : `${p.age} · ${p.occupation} · ${p.city}`}</p></div>
                         <CaretRight size={17} className="text-slate-300" />
@@ -1315,7 +1291,10 @@ const MihuiApp: React.FC = () => {
                     <div className="text-center text-[10px] text-slate-300">你们通过密会认识了 · 所有人物均为成年人</div>
                     {activeSession.messages.map((message, index) => (
                         <div key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'} items-end gap-2`}>
-                            {message.role === 'assistant' && renderSessionAvatar(activeSession, 'w-8 h-8', message.timestamp)}
+                            {message.role === 'assistant' && <button type="button" aria-label="查看对方的社交主页"
+                                onClick={() => setShowProfile(true)} className="shrink-0 rounded-full">
+                                {renderSessionAvatar(activeSession, 'w-8 h-8', message.timestamp)}
+                            </button>}
                             <div
                                 onClick={() => setSelectedMessage(message)}
                                 onContextMenu={event => { event.preventDefault(); setSelectedMessage(message); }}

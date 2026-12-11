@@ -39,6 +39,27 @@ export interface MihuiPreferences {
     style: string;
     relationship: string;
     custom: string;
+    pureOnly?: boolean;
+}
+
+export interface MihuiSocialProfile {
+    zodiac: string;
+    signature: string;
+    posts: Array<{ daysAgo: number; text: string }>;
+    connectionPeople: number;
+    connectionCount: number;
+    connections: Array<{ daysAgo: number; nickname: string; note: string }>;
+    impressions: string[];
+    avatar?: { color: string; palette: string[]; pixels: string[] };
+}
+
+export const MIHUI_SOCIAL_UNLOCK = { connections: 25, impressions: 50 } as const;
+
+export function mihuiSocialAccess(affinity: number) {
+    return {
+        connections: affinity >= MIHUI_SOCIAL_UNLOCK.connections,
+        impressions: affinity >= MIHUI_SOCIAL_UNLOCK.impressions,
+    };
 }
 
 export interface MihuiPersona {
@@ -53,6 +74,7 @@ export interface MihuiPersona {
     relationshipIntent: string;
     background: string;
     greeting: string;
+    social?: MihuiSocialProfile;
 }
 
 export interface MihuiMessage {
@@ -130,6 +152,7 @@ export const DEFAULT_MIHUI_PREFERENCES: MihuiPreferences = {
     style: '',
     relationship: '',
     custom: '',
+    pureOnly: false,
 };
 
 export const DEFAULT_MIHUI_TUNING: MihuiTuning = {
@@ -206,7 +229,10 @@ export function loadMihuiState(): MihuiState {
         return {
             version: 1,
             preferences: { ...DEFAULT_MIHUI_PREFERENCES, ...(parsed.preferences || {}) },
-            sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+            sessions: Array.isArray(parsed.sessions) ? (parsed.sessions as MihuiSession[]).map(session =>
+                session?.persona?.social ? { ...session, persona: { ...session.persona,
+                    social: normalizeMihuiSocial(session.persona.social, session.persona.name, false),
+                } } : session) : [],
             activeSessionId: parsed.activeSessionId,
             theme: ['noir', 'pink', 'crimson'].includes(parsed.theme) ? parsed.theme : 'noir',
             tuning: normalizeMihuiTuning(parsed.tuning),
@@ -325,12 +351,55 @@ export function extractJsonObject(raw: string): any {
     throw new Error('模型返回的人物档案不完整');
 }
 
+export function mihuiRequiresPure(prefs: MihuiPreferences): boolean {
+    return prefs.pureOnly === true || /(?:必须(?:是)?|只(?:要|接受)|仅限)\s*纯情/.test(`${prefs.relationship} ${prefs.custom}`);
+}
+
+const zodiacSigns = ['白羊座', '金牛座', '双子座', '巨蟹座', '狮子座', '处女座', '天秤座', '天蝎座', '射手座', '摩羯座', '水瓶座', '双鱼座'];
+const avatarColors = ['#956175', '#50636e', '#675777', '#866949', '#537267', '#8b5651'];
+const isHex = (value: unknown): value is string => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value);
+const profileSeed = (value: string) => Array.from(value).reduce((hash, char) => (Math.imul(31, hash) + char.codePointAt(0)!) >>> 0, 0);
+
+export function mihuiAvatarColor(seed: string): string {
+    return avatarColors[profileSeed(seed) % avatarColors.length];
+}
+
+export function normalizeMihuiSocial(raw: any, name: string, pure: boolean, redact = (text: string) => text): MihuiSocialProfile {
+    const text = (value: unknown, limit: number) => typeof value === 'string' ? boundedText(redact(value), '', limit) : '';
+    const number = (value: unknown, max: number) => typeof value === 'number' && Number.isFinite(value)
+        ? Math.max(0, Math.min(max, Math.round(value))) : 0;
+    const entries = (value: unknown) => Array.isArray(value) ? value.slice(0, 6) : [];
+    const people = pure ? 0 : number(raw?.connectionPeople, 999);
+    const count = people ? Math.max(people, number(raw?.connectionCount, 9999)) : 0;
+    const pixels = raw?.avatar?.pixels;
+    const palette = raw?.avatar?.palette;
+    const validGrid = Array.isArray(palette) && palette.length === 3 && palette.every(isHex)
+        && Array.isArray(pixels) && pixels.length === 8 && pixels.every(row => typeof row === 'string' && /^[0-3]{8}$/.test(row));
+    const avatar = isHex(raw?.avatar?.color)
+        ? { color: raw.avatar.color, palette: validGrid ? palette : [], pixels: validGrid ? pixels : [] }
+        : undefined;
+    return {
+        zodiac: zodiacSigns.includes(raw?.zodiac) ? raw.zodiac : zodiacSigns[profileSeed(name) % zodiacSigns.length],
+        signature: text(raw?.signature, 80),
+        posts: entries(raw?.posts).map(entry => ({ daysAgo: number(entry?.daysAgo, 29), text: text(entry?.text, 100) }))
+            .filter(entry => entry.text).sort((a, b) => a.daysAgo - b.daysAgo).slice(0, 3),
+        connectionPeople: people,
+        connectionCount: count,
+        connections: count ? entries(raw?.connections).map(entry => ({
+            daysAgo: number(entry?.daysAgo, 29), nickname: text(entry?.nickname, 24), note: text(entry?.note, 32),
+        })).filter(entry => entry.nickname).sort((a, b) => a.daysAgo - b.daysAgo).slice(0, Math.min(count, 4)) : [],
+        impressions: count ? [...new Set(entries(raw?.impressions).map(tag => text(tag, 15)).filter(Boolean))] : [],
+        avatar,
+    };
+}
+
 export function normalizePersona(raw: any, prefs: MihuiPreferences): MihuiPersona {
     const min = Math.max(18, Math.min(99, Math.round(Number(prefs.ageMin) || 22)));
     const max = Math.max(min, Math.min(99, Math.round(Number(prefs.ageMax) || 38)));
     const age = Math.max(min, Math.min(max, Math.round(Number(raw?.age) || min)));
+    const name = boundedText(raw?.name, '未命名来客', 24);
     return {
-        name: boundedText(raw?.name, '未命名来客', 24),
+        name,
         age,
         gender: boundedText(raw?.gender, '成年人', 20),
         occupation: boundedText(raw?.occupation, '自由职业', 60),
@@ -341,6 +410,7 @@ export function normalizePersona(raw: any, prefs: MihuiPreferences): MihuiPerson
         relationshipIntent: boundedText(raw?.relationshipIntent, '先从聊天开始', 120),
         background: boundedText(raw?.background, '生活稳定，有自己的日常与社交圈。', 380),
         greeting: boundedText(raw?.greeting, '刚刚看到你的资料。现在方便聊两句吗？', 220),
+        social: normalizeMihuiSocial(raw?.social, name, mihuiRequiresPure(prefs)),
     };
 }
 
@@ -500,6 +570,12 @@ const genderLine = (prefs: MihuiPreferences): string => {
     return '不限；结合用户资料匹配合适的成年人。若资料无法判断用户性别与取向，就随机生成。';
 };
 
+const socialProfileInstruction = (prefs: MihuiPreferences) => `新增 social 对象：
+{"zodiac":"星座全名","signature":"一句个签","posts":[{"daysAgo":0,"text":"动态"}],"connectionPeople":4,"connectionCount":6,"connections":[{"daysAgo":0,"nickname":"虚构网名","note":"记录摘要"}],"impressions":["短标签"],"avatar":{"color":"#634758","palette":["#dcb29d","#eadacf","#37222d"],"pixels":["00002000","00002000","00222220","00002000","00002000","01000000","00000030","00000000"]}}
+社交主页全部是虚构公开资料。动态写 2–3 条简短生活说说，贴合人物，daysAgo 是距匹配当天的天数（0–29）。近期连接人数是不同来客数量，次数可含重复来客。按人设决定过去 30 天的数量，社交活跃者可以很多，慢热的人可以很少或为零。连接记录最多 3 项。印象用其他虚构来客会给的 3–5 个短标签，零连接时记录与印象都为空。
+头像请按人设选背景色和图案。color 必须是六位十六进制色；有图案时，palette 恰好 3 个六位色，pixels 恰好 8 行，每行 8 个 0–3 数字，0 是背景，1–3 取对应色。可画花、月亮、动物剪影等。不画像素图时 palette 和 pixels 填空数组，仅用纯色。不要输出图片、链接或代码。
+${mihuiRequiresPure(prefs) ? '硬性偏好：必须为纯情人设。匹配前从未在密会建立连接，connectionPeople 和 connectionCount 必须为 0，connections 和 impressions 都必须为空。' : ''}`;
+
 export async function generateMihuiPersona(
     api: APIConfig,
     user: UserProfile,
@@ -511,13 +587,13 @@ export async function generateMihuiPersona(
     const raw = await callGlobalApi(api, [
         {
             role: 'system',
-            content: `你是虚构同城交友软件「密会」的匹配导演。生成一个有生活感、有边界、有缺点的虚构成年人物，禁止未成年人。人物不是服务用户的工具，不要完美迎合，也不要写成夸张霸总。\n${buildMihuiTuningInstruction(tuning)}\n只输出一个合法、完整的 JSON 对象，不要 markdown，不要解释，不要在 JSON 前后添加文字。字段必须且只能为：name, age, gender, occupation, city, appearance, personality, socialStyle, relationshipIntent, background, greeting。除 age 外均为字符串；每个字段用一至两句短句，总输出控制在 1000 个汉字以内，务必闭合最后的花括号。greeting 是这个人物匹配成功后主动发来的第一句话，要自然、短、能接话，不能像客服或人物介绍。`,
+            content: `你是虚构同城交友软件「密会」的匹配导演。生成一个有生活感、有边界、有缺点的虚构成年人物，禁止未成年人。\n${buildMihuiTuningInstruction(tuning)}\n只输出一个合法、完整的 JSON 对象。顶层字段：name, age, gender, occupation, city, appearance, personality, socialStyle, relationshipIntent, background, greeting, social。age 为数字，social 为对象，其余字段均为简短字符串。greeting 是匹配后主动发来的第一句话，要自然、短、能接话。\n${socialProfileInstruction(prefs)}`,
         },
         {
             role: 'user',
             content: `用户姓名：${user.name || '未命名'}\n用户资料：${user.bio || '没有填写'}\n模式：${quickMatch ? '快速匹配，优先结合用户资料推断合适对象；无法判断时随机' : '按明确偏好匹配'}\n${preferenceText}`,
         },
-    ], mihuiReplyTemperature(tuning), 1600);
+    ], mihuiReplyTemperature(tuning), 2600);
     return normalizePersona(extractJsonObject(raw), prefs);
 }
 
@@ -569,14 +645,15 @@ export async function generateMihuiFamiliarPersona(
     const raw = await callGlobalApi(api, [
         {
             role: 'system',
-            content: `你是虚构同城交友软件「密会」的伪装导演。下面给你的是真实成年角色卡。请保留这个人的核心性格、说话习惯、边界与对用户的既有感情，但替 ta 制作一套不容易被立刻认出的临时交友资料：必须改用新的自然中文化名；职业、城市与背景可做合理模糊或伪装；头像不会展示；开场白要像 ta 故意换了身份来试探用户，允许有极轻微熟悉感，但绝不能直接说出真名、原职业、共同经历或暴露“我是熟人”。\n${buildMihuiTuningInstruction(tuning)}\n只输出合法 JSON，不要 markdown。字段必须为：name, age, gender, occupation, city, appearance, personality, socialStyle, relationshipIntent, background, greeting。所有人物均为成年人。`,
+            content: `你是虚构同城交友软件「密会」的伪装导演。请保留成年角色的性格、说话习惯、边界与既有感情，制作一套临时交友资料。必须用新化名，职业、城市与背景可模糊或伪装，使用抽象化名头像。所有公开字段（包括主页动态、连接和标签）不得暴露真名、原职业、神经链接身份或共同经历。\n${buildMihuiTuningInstruction(tuning)}\n只输出完整 JSON。顶层字段：name, age, gender, occupation, city, appearance, personality, socialStyle, relationshipIntent, background, greeting, social。age 为数字，social 为对象，其余为简短字符串。\n${socialProfileInstruction(prefs)}`,
         },
         {
             role: 'user',
             content: `用户：${user.name || '用户'}\n用户资料：${user.bio || '未填写'}\n真实角色名（只供后台理解，严禁输出）：${character.name}\n真实角色简介：${character.description || '无'}\n真实角色核心设定：${character.systemPrompt || '无'}\n世界观与关系：${character.worldview || '无'}\n${familiarContinuity ? `真实角色与用户的连续记忆（只供后台理解，不能照抄或直接暴露身份）：\n${familiarContinuity}\n` : ''}用户当前快速匹配偏好：${genderLine(prefs)}，${prefs.ageMin}-${prefs.ageMax}岁。`,
         },
-    ], mihuiReplyTemperature(tuning), 1600);
-    const persona = normalizePersona(extractJsonObject(raw), prefs);
+    ], mihuiReplyTemperature(tuning), 2600);
+    const parsed = extractJsonObject(raw);
+    const persona = normalizePersona(parsed, prefs);
     // 模型偶尔会偷懒沿用真名；本地再清一遍所有可见字段，避免开场白或背景直接穿帮。
     const trueName = character.name.trim();
     const redact = (value: string) => trueName ? value.split(trueName).join('某人') : value;
@@ -584,6 +661,7 @@ export async function generateMihuiFamiliarPersona(
         if (typeof persona[key] === 'string') (persona as any)[key] = redact(persona[key] as string);
     });
     if (!persona.name.trim() || persona.name.includes('某人')) persona.name = '林默';
+    persona.social = normalizeMihuiSocial(parsed?.social, persona.name, mihuiRequiresPure(prefs), redact);
     return persona;
 }
 
@@ -688,6 +766,15 @@ export async function generateMihuiReply(
         return { role: message.role, content: message.content };
     }) as Array<{ role: 'user' | 'assistant'; content: any }>;
     const persona = session.persona;
+    const access = mihuiSocialAccess(session.affinity);
+    const socialContext = persona.social
+        ? `\n【你的密会社交主页（匹配时的公开资料）】${JSON.stringify({
+            星座: persona.social.zodiac, 签名: persona.social.signature, 动态: persona.social.posts.map(post => post.text),
+            ...(access.connections ? { 连接人数: persona.social.connectionPeople, 连接次数: persona.social.connectionCount,
+                连接记录: persona.social.connections } : { 近期连接: '尚未解锁' }),
+            来客印象: access.impressions ? persona.social.impressions : '尚未解锁',
+        })}\n用户聊起这些资料时自然回应，保持事实一致。仍锁定的主页资料请自然带过，勿编造数字、记录或评价。\n`
+        : '';
     const familiar = session.familiar;
     const hiddenFamiliarPrompt = familiar && !familiar.revealedAt
         ? `\n[隐藏身份规则] 你实际上是用户神经链接里的熟人「${familiar.realName}」，当前故意使用化名「${persona.name}」。你从始至终都清楚对方是谁，也记得你们已有的关系和经历。你的真实设定如下：\n${sourceCharacter?.systemPrompt || familiar.systemPrompt}\n${sourceCharacter?.description || familiar.description}\n${sourceCharacter?.worldview || familiar.worldview || ''}\n${familiarContinuity ? `你与用户的连续记忆如下：\n${familiarContinuity}\n` : ''}必须以真实角色的性格、感情与记忆回应。身份揭晓前不能直接说出真名、头像或原职业，也不要把共同经历完整复述成证据；但绝对禁止明确声称“我们不认识”“第一次见”或真的把用户当陌生人。被试探时可以符合性格地回避、装傻、反问、调侃或露出熟悉的细节。`
@@ -697,7 +784,7 @@ export async function generateMihuiReply(
     const raw = await callGlobalApi(api, [
         {
             role: 'system',
-            content: `你现在扮演「${persona.name}」，${persona.age}岁，${persona.gender}，${persona.occupation}，生活在${persona.city}。\n外貌：${persona.appearance}\n性格：${persona.personality}\n社交方式：${persona.socialStyle}\n关系倾向：${persona.relationshipIntent}\n背景：${persona.background}${hiddenFamiliarPrompt}\n对方叫${user.name || '用户'}，资料：${user.bio || '未填写'}。\n${buildMihuiTuningInstruction(tuning)}\n这是同城交友软件里的私人聊天。像真实的人一样回复：保留边界与主见，承接刚才的话，不复述设定，不写旁白，不替用户行动。每轮必须拆成 1-3 个自然聊天气泡；每个气泡只承载一个连贯意思，不要为了凑数硬拆，也不要把长篇文字塞进一个气泡。所有人物均为成年人。\n你可以在情境自然时主动分享位置卡片，返回 location:{"name":"地点名","address":"可选地址"}；也可以偶尔主动转账，返回 transfer:{"amount":金额,"note":"可选留言"}。不要每轮都发卡片。若历史最后出现用户发来的待处理转账，你必须结合性格决定收下或退回，并返回 transferAction:"accept" 或 "return"。\n可以依据角色性格和当下情绪偶尔自然使用 0-1 个颜文字，不要每轮必用，也不要连续堆叠。可选颜文字：${MIHUI_KAOMOJI.join(' ')}\n只输出 JSON：{"bubbles":["气泡1","气泡2"],"signal":"warm|neutral|cool","location":null,"transfer":null,"transferAction":null}。bubbles 必须有 1-3 项；signal 只表示这一轮互动给你的主观感受，不直接给分。卡片或动作不需要时对应字段写 null。`,
+            content: `你现在扮演「${persona.name}」，${persona.age}岁，${persona.gender}，${persona.occupation}，生活在${persona.city}。\n外貌：${persona.appearance}\n性格：${persona.personality}\n社交方式：${persona.socialStyle}\n关系倾向：${persona.relationshipIntent}\n背景：${persona.background}${hiddenFamiliarPrompt}${socialContext}\n对方叫${user.name || '用户'}，资料：${user.bio || '未填写'}。\n${buildMihuiTuningInstruction(tuning)}\n这是同城交友软件里的私人聊天。像真实的人一样回复：保留边界与主见，承接刚才的话，不复述设定，不写旁白，不替用户行动。每轮必须拆成 1-3 个自然聊天气泡；每个气泡只承载一个连贯意思，不要为了凑数硬拆，也不要把长篇文字塞进一个气泡。所有人物均为成年人。\n你可以在情境自然时主动分享位置卡片，返回 location:{"name":"地点名","address":"可选地址"}；也可以偶尔主动转账，返回 transfer:{"amount":金额,"note":"可选留言"}。不要每轮都发卡片。若历史最后出现用户发来的待处理转账，你必须结合性格决定收下或退回，并返回 transferAction:"accept" 或 "return"。\n可以依据角色性格和当下情绪偶尔自然使用 0-1 个颜文字，不要每轮必用，也不要连续堆叠。可选颜文字：${MIHUI_KAOMOJI.join(' ')}\n只输出 JSON：{"bubbles":["气泡1","气泡2"],"signal":"warm|neutral|cool","location":null,"transfer":null,"transferAction":null}。bubbles 必须有 1-3 项；signal 只表示这一轮互动给你的主观感受，不直接给分。卡片或动作不需要时对应字段写 null。`,
         },
         ...history,
     ], mihuiReplyTemperature(tuning), 1400);
