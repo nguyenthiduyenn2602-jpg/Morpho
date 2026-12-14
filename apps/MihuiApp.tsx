@@ -24,12 +24,17 @@ import {
     X,
 } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
+import StreetDiary from '../components/StreetDiary';
+import MihuiStreet, { bartenderImage, streetDay, type Encounter } from '../components/MihuiStreet';
 import MihuiSocialSheet, { MihuiPixelAvatar } from '../components/MihuiSocialSheet';
 import { AppID, type CharacterExportData, type CharacterProfile } from '../types';
 import { processImage } from '../utils/file';
 import { DB } from '../utils/db';
 import { mergePalaceFragmentsIntoMemories, processNewMessages } from '../utils/memoryPalace/pipeline';
 import {
+    normalizePersona,
+    pendingDiaryTurns,
+    writeStreetDiary,
     affinityDelta,
     affinityStage,
     buildMihuiFamiliarContinuity,
@@ -147,6 +152,10 @@ const MihuiApp: React.FC = () => {
     const [state, setState] = useState<MihuiState>(() => loadMihuiState());
     const [screen, setScreen] = useState<Screen>(() => state.activeSessionId ? 'chat' : 'home');
     const [draftPrefs, setDraftPrefs] = useState<MihuiPreferences>(() => ({ ...state.preferences }));
+    const [streetOpen, setStreetOpen] = useState(false);
+    const [diaryOpen, setDiaryOpen] = useState(false);
+    const [writingDiary, setWritingDiary] = useState(false);
+    const diaryBusy = useRef(false);
     const [matching, setMatching] = useState(false);
     const [matchError, setMatchError] = useState('');
     const [sending, setSending] = useState(false);
@@ -188,6 +197,7 @@ const MihuiApp: React.FC = () => {
         ? (familiarCharacter(session)?.name || session.familiar?.realName || session.persona.name)
         : session.persona.name;
     const displayAvatar = (session: MihuiSession, messageTimestamp?: number) => {
+        if (session.encounter === 'bartender') return bartenderImage;
         const revealedAt = session.familiar?.revealedAt;
         if (!revealedAt || (messageTimestamp != null && messageTimestamp < revealedAt)) return '';
         return familiarCharacter(session)?.avatar || session.familiar?.avatar || '';
@@ -304,9 +314,9 @@ const MihuiApp: React.FC = () => {
             .catch(error => console.warn('[Mihui] 旧熟人会话自动迁移失败', error));
     }, [screen, activeSession?.id, activeSession?.messages.length, activeSession?.familiar?.revealedAt]);
 
-    const match = async (quick = false) => {
+    const match = async (quick = false, encounter?: Encounter) => {
         if (matching) return;
-        if (!apiConfig.baseUrl?.trim() || !apiConfig.model?.trim()) {
+        if (encounter !== 'bartender' && (!apiConfig.baseUrl?.trim() || !apiConfig.model?.trim())) {
             const message = '全局 API 尚未配置完整，请先在系统设置中填写接口地址并选择模型';
             setMatchError(message);
             addToast(message, 'error');
@@ -318,12 +328,27 @@ const MihuiApp: React.FC = () => {
             const prefs = quick ? { ...DEFAULT_MIHUI_PREFERENCES, ...state.preferences } : draftPrefs;
             const familiar = quick ? pickMihuiFamiliar(characters, state.sessions) : undefined;
             const familiarContinuity = familiar ? await loadFamiliarContinuity(familiar) : '';
-            const persona = familiar
+            const day = streetDay();
+            const styles = ['阳光民谣', '阴郁独立', '朋克摇滚', '温柔爵士', '另类电子'];
+            const style = styles[Math.floor(Math.random() * styles.length)];
+            const scene = encounter === 'singer'
+                ? `你是余烬酒吧今晚的${style}驻唱歌手。以演出间隙在舞台边与听众初次见面的口吻打招呼，带出自己的艺名与曲风。`
+                : encounter === 'table' ? '两位陌生人在余烬酒吧的卡座随机拼桌。开场是现场的第一句话，结合卡座环境。' : '';
+            const persona = encounter === 'bartender' ? normalizePersona({
+                name: '黎墨', age: 29, gender: '男', occupation: '余烬酒吧老板兼调酒师',
+                appearance: '银白发，白衬衫，黑色围裙，气质温润清雅。',
+                personality: '温润如玉，举止从容，善于倾听，细心却不探听隐私。',
+                socialStyle: '说话温和而有分寸，记得常客的口味，也愿意陪人安静地坐一会儿。',
+                background: '经营余烬酒吧，夜里亲自站吧台。你们第一次见面时对方坐在吧台边。',
+                greeting: '想喝点什么？还没想好也没关系，先坐一会儿。',
+                social: { signature: '慢慢喝，夜还长。' },
+            }, DEFAULT_MIHUI_PREFERENCES) : familiar
                 ? await generateMihuiFamiliarPersona(apiConfig, userProfile, familiar, prefs, familiarContinuity, state.tuning)
-                : await generateMihuiPersona(apiConfig, userProfile, prefs, quick, state.tuning);
+                : await generateMihuiPersona(apiConfig, userProfile, encounter === 'singer' ? { ...DEFAULT_MIHUI_PREFERENCES, occupations: '驻唱歌手', style: '' } : prefs, quick, state.tuning, scene);
             const now = Date.now();
             const session: MihuiSession = {
                 id: sessionId(),
+                ...(encounter ? { encounter, visitDay: day } : {}),
                 persona,
                 affinity: 6,
                 createdAt: now,
@@ -344,8 +369,10 @@ const MihuiApp: React.FC = () => {
             setState(prev => ({
                 ...prev,
                 version: 1,
-                preferences: prefs,
-                sessions: [session, ...prev.sessions].slice(0, 30),
+                preferences: encounter === 'singer' || encounter === 'bartender' ? prev.preferences : prefs,
+                sessions: [session, ...prev.sessions].filter((item, index) =>
+                    index < 30 || item.encounter === 'bartender' || (item.encounter === 'singer' && item.visitDay === day)
+                    || Boolean(item.diary?.length)),
                 activeSessionId: session.id,
             }));
             setScreen('chat');
@@ -359,6 +386,18 @@ const MihuiApp: React.FC = () => {
         }
     };
 
+    const meet = (kind: Encounter) => {
+        setMatchError('');
+        if (kind === 'table') {
+            setScreen('match');
+            return;
+        }
+        const existing = state.sessions.find(item => item.encounter === kind &&
+            (kind === 'bartender' || item.visitDay === streetDay()));
+        if (existing) openSession(existing.id);
+        else void match(false, kind);
+    };
+
     const openSession = (id: string) => {
         setState(prev => ({ ...prev, activeSessionId: id }));
         setScreen('chat');
@@ -367,8 +406,34 @@ const MihuiApp: React.FC = () => {
     const updateActive = (updater: (session: MihuiSession) => MihuiSession) => {
         setState(prev => ({
             ...prev,
-            sessions: prev.sessions.map(session => session.id === prev.activeSessionId ? updater(session) : session),
+            sessions: prev.sessions.map(session => session.id === state.activeSessionId ? updater(session) : session),
         }));
+    };
+
+    const light = memoryPalaceConfig?.lightLLM;
+    const palaceApi = light?.baseUrl?.trim() && light.model?.trim() ? light : undefined;
+    const recordDiary = async (target: MihuiSession) => {
+        if (diaryBusy.current) return;
+        const turns = pendingDiaryTurns(target).slice(0, 10);
+        if (!turns.length) return;
+        const through = turns[turns.length - 1][0].id;
+        diaryBusy.current = true;
+        setWritingDiary(true);
+        try {
+            const text = await writeStreetDiary(palaceApi ? { ...apiConfig, ...palaceApi } : apiConfig, target.persona.name, turns);
+            const entry = { through, date: target.updatedAt, text };
+            setState(prev => ({
+                ...prev,
+                sessions: prev.sessions.map(item => item.id === target.id && item.diaryThrough === target.diaryThrough
+                    ? { ...item, diaryThrough: through, diary: [entry, ...(item.diary || [])] }
+                    : item),
+            }));
+        } catch (error) {
+            addToast(error instanceof Error ? error.message : '日记整理失败，可在交友日记里重试', 'error');
+        } finally {
+            diaryBusy.current = false;
+            setWritingDiary(false);
+        }
     };
 
     const revealFamiliar = async (target: MihuiSession): Promise<string | undefined> => {
@@ -616,6 +681,9 @@ const MihuiApp: React.FC = () => {
                     : session.messages;
                 return { ...session, affinity, messages: [...messages, ...assistantMessages], updatedAt: Date.now() };
             });
+            if (completedSession.encounter && palaceApi && pendingDiaryTurns(completedSession).length >= 10) {
+                void recordDiary(completedSession);
+            }
             if (requestSession.familiar) await syncFamiliarContinuity(completedSession)
                 .catch(error => console.warn('[Mihui] 熟人密会记忆回写失败', error));
             if (becameFull && requestSession.familiar && !requestSession.familiar.revealedAt) {
@@ -859,11 +927,16 @@ const MihuiApp: React.FC = () => {
     };
 
     const back = () => {
+        if (diaryOpen) return setDiaryOpen(false);
         if (showGazeSettings) return setShowGazeSettings(false);
         if (showTuning) return setShowTuning(false);
         if (showAppearance) return setShowAppearance(false);
         if (showProfile) return setShowProfile(false);
-        if (screen === 'chat' || screen === 'match') return setScreen('home');
+        if (screen !== 'home') {
+            setState(prev => ({ ...prev, activeSessionId: undefined }));
+            setMatchError('');
+            return setScreen('home');
+        }
         closeApp();
     };
 
@@ -875,7 +948,12 @@ const MihuiApp: React.FC = () => {
                 <p className="text-[11px] font-bold tracking-[.35em] text-white/75">LOCAL ENCOUNTER</p>
                 <h1 className="mt-3 text-4xl font-black tracking-tight">密会</h1>
                 <p className="mt-2 max-w-[15rem] text-sm leading-6 text-white/85">今晚也许会遇见一个，本来不在你生活里的人。</p>
-                <div className="mt-6 flex gap-3 relative">
+                <button disabled={matching} onClick={() => { setStreetOpen(true); setMatchError(''); }}
+                    className="relative mt-5 flex w-full items-center gap-2 rounded-2xl px-4 py-5 text-white font-bold"
+                    style={{background: "linear-gradient(90deg,#101529ce,#17122a44),url(./mihui/street.webp) center 47% / cover"}}>
+                    <MapPin size={21}/>漫游街区<CaretRight className="ml-auto"/>
+                </button>
+                <div className="mt-3 flex gap-3 relative">
                     <button onClick={() => { setMatchError(''); setScreen('match'); }} className="flex-1 rounded-2xl bg-[var(--mh-panel)] px-4 py-3 text-sm font-black text-[var(--mh-accent)] shadow-lg active:scale-[.98] transition">选择偏好</button>
                     <button onClick={() => match(true)} disabled={matching} className="flex-1 rounded-2xl bg-[var(--mh-accent-strong)] px-4 py-3 text-sm font-black text-[var(--mh-on-accent)] active:scale-[.98] disabled:opacity-60 transition flex items-center justify-center gap-2">
                         <Shuffle size={18} /> {matching ? '匹配中…' : '快速匹配'}
@@ -979,7 +1057,7 @@ const MihuiApp: React.FC = () => {
                 </section>
             </div>
 
-            <button onClick={() => match(false)} disabled={matching} className="mt-7 w-full rounded-2xl bg-[var(--mh-accent-strong)] py-4 text-sm font-black text-[var(--mh-on-accent)] shadow-[0_16px_30px_-15px_rgba(54,35,43,.75)] disabled:opacity-60 active:scale-[.99] transition">
+            <button onClick={() => match(false, streetOpen ? 'table' : undefined)} disabled={matching} className="mt-7 w-full rounded-2xl bg-[var(--mh-accent-strong)] py-4 text-sm font-black text-[var(--mh-on-accent)] shadow-[0_16px_30px_-15px_rgba(54,35,43,.75)] disabled:opacity-60 active:scale-[.99] transition">
                 {matching ? '正在穿过人群寻找…' : '开始匹配'}
             </button>
         </div>
@@ -1379,7 +1457,11 @@ const MihuiApp: React.FC = () => {
                     </div>
                 </div>
             )}
-            {screen === 'home' && renderHome()}
+            {screen === 'home' && (streetOpen
+                ? <MihuiStreet openDiary={() => setDiaryOpen(true)} close={() => setStreetOpen(false)} meet={meet}/>
+                : renderHome())}
+            {diaryOpen && <StreetDiary sessions={state.sessions} palace={Boolean(palaceApi)}
+                busy={writingDiary} record={recordDiary} close={() => setDiaryOpen(false)} />}
             {screen === 'match' && renderMatch()}
             {screen === 'chat' && renderChat()}
             {screen !== 'chat' && renderAppearanceSheet()}
