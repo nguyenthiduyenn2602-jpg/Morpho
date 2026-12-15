@@ -1,0 +1,61 @@
+.limo-scene {
+    position:absolute; inset:0; z-index:10; overflow:hidden; isolation:isolate;
+    background:linear-gradient(#160f1640,#1b101c69),var(--bar-art) center/cover;
+    color:#fff6e9; font:16px/1.7 system-ui,sans-serif;
+}
+.limo-scene .limo-art {
+    position:absolute; z-index:-2; top:0; left:50%; transform:translateX(-50%);
+    height:100%; width:auto; max-width:none; filter:drop-shadow(0 0 25px #30101659);
+}
+.limo-scene::before {
+    content:''; position:absolute; inset:0; z-index:-1;
+    background:linear-gradient(#1e121b73,transparent 20%, transparent 53%,#180f1ce0);
+}
+.limo-scene nav,.limo-scene header,.limo-line { display:flex; align-items:center; gap:8px }
+.limo-scene nav { padding:calc(var(--safe-top,0px) + 10px) 16px 0 }
+.limo-scene button {
+    display:grid; place-items:center; min-height:42px; min-width:42px;
+    background:#2518209c; border:1px solid #ffe4c15c; border-radius:30px;
+    color:#fff1df; font:inherit; backdrop-filter:blur(12px); cursor:pointer;
+}
+.limo-scene button:disabled { opacity:.55 }
+.limo-scene svg { width:20px; height:20px }
+.limo-scene nav button:nth-child(2) { padding:0 18px; letter-spacing:3px; font-family:serif }
+.limo-scene nav button:last-child { margin-right:0; margin-left:auto }
+.limo-scene aside {
+    position:absolute; left:14px; top:32%; display:grid; justify-items:center; gap:6px;
+    border:1px solid #ffe4c159; background:#28192299; backdrop-filter:blur(12px);
+    border-radius:28px; padding:14px 5px; min-width:44px; font-size:12px;
+}
+.limo-scene aside svg { color:#ffbcaf }
+.limo-scene [role=meter] { display:flex; align-items:end; width:4px; height:clamp(36px,12vh,108px); background:#ffffff42; border-radius:8px }
+.limo-scene i { width:100%; background:linear-gradient(#ffb1ac,#ffdfa6); border-radius:8px }
+.limo-scene section,.limo-scene article {
+    position:absolute; bottom:calc(18px + env(safe-area-inset-bottom)); left:4%; right:4%;
+    margin:auto; max-width:480px; padding:16px 18px; backdrop-filter:blur(18px);
+    background:linear-gradient(115deg,#39222ae8,#191421dc); border:1px solid #f9d09788;
+    box-shadow:0 8px 28px #13071144,inset 0 1px #fff1; border-radius:22px;
+}
+.limo-scene header { color:#edc59b; font-size:12px; min-height:42px; border-bottom:1px solid #ecc79c38; padding-bottom:7px }
+.limo-scene header b { margin:0 auto 0 0; font:600 21px serif; letter-spacing:3px }
+.limo-line { align-items:flex-end; padding-top:12px }
+.limo-line p,.limo-line textarea {
+    flex:1; min-width:0; min-height:76px; max-height:25vh; overflow:auto;
+    white-space:pre-wrap; overflow-wrap:anywhere; margin:0; color:inherit; font:inherit;
+    background:none; resize:none; border:0; outline:none;
+}
+.limo-line button { background:#f8d4a9; color:#422328 }
+.limo-scene article { top:calc(var(--safe-top,0px) + 20px); display:flex; flex-direction:column; background:#291b24f5 }
+.limo-scene .limo-log { flex:1; overflow:auto; overscroll-behavior:contain }
+.limo-scene .limo-tool { display:flex; align-items:center; justify-content:center; gap:5px; font-size:13px; padding:0 12px }
+.limo-tool svg { width:16px; height:16px }
+.limo-scene header .limo-tool { color:#f8d4a9; border:0; background:none; padding-right:0 }
+.limo-scene footer { display:flex; gap:8px; flex-wrap:wrap; padding-top:12px; border-top:1px solid #ecc79c38 }
+.limo-scene footer button { flex:auto; padding:0 8px }
+.limo-scene footer textarea { width:100%; min-height:76px; padding:10px; border-radius:12px; background:#fff1; color:inherit; font:inherit; resize:none }
+.limo-scene article p { margin:14px 0; overflow-wrap:anywhere; white-space:pre-wrap }
+.limo-scene article small { display:block; color:#edc59b }
+@media(max-height:520px) {
+    .limo-scene aside { top:12px; left:auto; right:140px; grid-auto-flow:column; padding:6px }
+    .limo-scene [role=meter] { height:28px }
+}

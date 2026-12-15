@@ -31,7 +31,7 @@ export default function MihuiStreet({ close, meet, openDiary }: {
     meet: (kind: Encounter) => void;
 }) {
     const [wallet, setWallet] = useState(readWallet);
-    const [panel, setPanel] = useState<'info' | 'limo' | 'exit'>();
+    const [panel, setPanel] = useState<'info' | 'exit'>();
     const [error, setError] = useState('');
     const today = streetDay();
     const canClaim = wallet.claimed !== today;
@@ -74,7 +74,7 @@ export default function MihuiStreet({ close, meet, openDiary }: {
             {claim}
         </div>
         {atBar ? <>
-            <button className="ms-pin" style={{ left:'24%', top:'39%' }} onClick={() => setPanel('limo')}><Martini/>吧台独饮</button>
+            <button className="ms-pin" style={{ left:'24%', top:'39%' }} onClick={() => meet('bartender')}><Martini/>吧台独饮</button>
             <button className="ms-pin" style={{ left:'72%', top:'24%' }} onClick={() => meet('singer')}><MicrophoneStage/>听歌</button>
             <button className="ms-pin" style={{ left:'76%', top:'50%' }} onClick={() => meet('table')}><Users/>随机拼桌</button>
         </> : <button className="ms-pin" style={{ left:'32%', top:'35%' }} onClick={() => setPanel('info')}><Martini/>余烬酒吧</button>}
@@ -83,8 +83,7 @@ export default function MihuiStreet({ close, meet, openDiary }: {
         </button>}
         {error && !panel && <p role="alert">{error}</p>}
         {panel && <div className="ms-overlay" onClick={hide}>
-            {panel === 'limo' && <img src={bartenderImage} alt="黎墨"/>}
-            <section role="dialog" aria-modal="true" aria-label={panel === 'limo' ? '黎墨' : '余烬酒吧'} onClick={e => e.stopPropagation()}>
+            <section role="dialog" aria-modal="true" aria-label="余烬酒吧" onClick={e => e.stopPropagation()}>
                 <button className="ms-close" aria-label="关闭" onClick={hide}><X size={19}/></button>
                 {panel === 'info' ? <>
                     <small>AFTERGLOW</small>
@@ -100,11 +99,6 @@ export default function MihuiStreet({ close, meet, openDiary }: {
                     {claim}
                     {wallet.coins < ticket && !canClaim && <p>街区币不足，明天再来领取吧。</p>}
                     <button className="ms-action" disabled={wallet.coins < ticket} onClick={() => transact('enter')}>进入</button>
-                </> : panel === 'limo' ? <>
-                    <small>店主 · 调酒师</small>
-                    <h2>黎墨</h2>
-                    <p>「想喝点什么？还没想好也没关系，先坐一会儿。」</p>
-                    <button className="ms-action" onClick={() => meet('bartender')}>坐到吧台边</button>
                 </> : <>
                     <h2>离开余烬？</h2>
                     <p>再次进场需要 80 街区币。</p>

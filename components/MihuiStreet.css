@@ -31,8 +31,6 @@
     position:absolute; inset:0; display:grid; place-items:center; padding:20px;
     background:#08071570; backdrop-filter:blur(3px); overflow:hidden;
 }
-.ms-overlay img { position:absolute; top:0; height:100%; max-width:none }
-.ms-overlay img + section { align-self:end; margin-bottom:env(safe-area-inset-bottom) }
 .ms-overlay section {
     position:relative; width:min(100%,340px); max-height:100%; overflow:auto;
     background:linear-gradient(140deg,#39282af7,#18151df5); padding:24px;

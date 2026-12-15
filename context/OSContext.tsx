@@ -244,7 +244,7 @@ interface OSContextType {
   
   characters: CharacterProfile[];
   activeCharacterId: string;
-  addCharacter: () => Promise<CharacterProfile>;
+  addCharacter: (initial?: Partial<CharacterProfile>) => Promise<CharacterProfile>;
   updateCharacter: (id: string, updates: Partial<CharacterProfile> | ((prev: CharacterProfile) => Partial<CharacterProfile>)) => void;
   deleteCharacter: (id: string) => void;
   setActiveCharacterId: (id: string) => void;
@@ -2775,7 +2775,7 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
   };
   const removeApiPreset = (id: string) => { setApiPresets(prev => { const next = prev.filter(p => p.id !== id); localStorage.setItem('os_api_presets', JSON.stringify(next)); return next; }); };
   const savePresets = (presets: ApiPreset[]) => { setApiPresets(presets); localStorage.setItem('os_api_presets', JSON.stringify(presets)); };
-  const addCharacter = async () => {
+  const addCharacter = async (initial?: Partial<CharacterProfile>) => {
     const name = 'New Character';
     // 默认开启 emotionConfig.enabled，让"开日程 = 开情绪"这条隐含约定对新角色也成立。
     // 真正的闸门是 (isScheduleFeatureOn && emotionConfig.enabled)，schedule 没开
@@ -2794,9 +2794,16 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       contextRangePolicyVersion: CONTEXT_RANGE_POLICY_VERSION,
       emotionConfig: { enabled: true },
     };
-    setCharacters(prev => [...prev, newChar]);
-    setActiveCharacterId(newChar.id);
-    await DB.saveCharacter(newChar);
+    if (initial?.name) {
+      Object.assign(newChar, initial);
+      if (!initial.avatar) newChar.avatar = generateAvatar(initial.name);
+      await DB.saveCharacter(newChar);
+      setCharacters(prev => [...prev.filter(c => c.id !== newChar.id), newChar]);
+    } else {
+      setCharacters(prev => [...prev, newChar]);
+      setActiveCharacterId(newChar.id);
+      await DB.saveCharacter(newChar);
+    }
     return newChar;
   };
   const updateCharacter = async (id: string, updates: Partial<CharacterProfile> | ((prev: CharacterProfile) => Partial<CharacterProfile>)) => {

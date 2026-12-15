@@ -136,6 +136,7 @@ export interface MihuiState {
     preferences: MihuiPreferences;
     sessions: MihuiSession[];
     activeSessionId?: string;
+    returnToStreet?: boolean;
     /** 只作用于密会 App，不跟随也不覆盖系统或聊天美化。 */
     theme: MihuiThemeId;
     /** 密会独立的互动边界与模型发挥设置；每轮请求都会读取。 */
@@ -238,6 +239,7 @@ export function loadMihuiState(): MihuiState {
                     social: normalizeMihuiSocial(session.persona.social, session.persona.name, false),
                 } } : session) : [],
             activeSessionId: parsed.activeSessionId,
+            returnToStreet: parsed.returnToStreet === true,
             theme: ['noir', 'pink', 'crimson'].includes(parsed.theme) ? parsed.theme : 'noir',
             tuning: normalizeMihuiTuning(parsed.tuning),
             gaze: normalizeMihuiGaze(parsed.gaze),
@@ -807,14 +809,16 @@ export async function generateMihuiReply(
         : familiar?.revealedAt
             ? `\n[身份已揭晓] 你就是「${familiar.realName}」，不再使用化名隐瞒。继续承接密会里发生的一切。${familiarContinuity ? `\n你与用户此前的连续记忆：\n${familiarContinuity}` : ''}`
             : '';
+    const atCounter = session.encounter === 'bartender';
     const raw = await callGlobalApi(api, [
         {
             role: 'system',
-            content: `你现在扮演「${persona.name}」，${persona.age}岁，${persona.gender}，${persona.occupation}，生活在${persona.city}。\n外貌：${persona.appearance}\n性格：${persona.personality}\n社交方式：${persona.socialStyle}\n关系倾向：${persona.relationshipIntent}\n背景：${persona.background}${hiddenFamiliarPrompt}${socialContext}\n对方叫${user.name || '用户'}，资料：${user.bio || '未填写'}。\n${buildMihuiTuningInstruction(tuning)}\n${session.encounter ? '你们在余烬酒吧相识，从现场面对面的交谈开始，跟随对话中的地点变化。' : '这是同城交友软件里的私人聊天。'}像真实的人一样回复：保留边界与主见，承接刚才的话，不复述设定，不写旁白，不替用户行动。每轮必须拆成 1-3 个自然聊天气泡；每个气泡只承载一个连贯意思，不要为了凑数硬拆，也不要把长篇文字塞进一个气泡。所有人物均为成年人。\n你可以在情境自然时主动分享位置卡片，返回 location:{"name":"地点名","address":"可选地址"}；也可以偶尔主动转账，返回 transfer:{"amount":金额,"note":"可选留言"}。不要每轮都发卡片。若历史最后出现用户发来的待处理转账，你必须结合性格决定收下或退回，并返回 transferAction:"accept" 或 "return"。\n可以依据角色性格和当下情绪偶尔自然使用 0-1 个颜文字，不要每轮必用，也不要连续堆叠。可选颜文字：${MIHUI_KAOMOJI.join(' ')}\n只输出 JSON：{"bubbles":["气泡1","气泡2"],"signal":"warm|neutral|cool","location":null,"transfer":null,"transferAction":null}。bubbles 必须有 1-3 项；signal 只表示这一轮互动给你的主观感受，不直接给分。卡片或动作不需要时对应字段写 null。`,
+            content: `你现在扮演「${persona.name}」，${persona.age}岁，${persona.gender}，${persona.occupation}，生活在${persona.city}。\n外貌：${persona.appearance}\n性格：${persona.personality}\n社交方式：${persona.socialStyle}\n关系倾向：${persona.relationshipIntent}\n背景：${persona.background}${hiddenFamiliarPrompt}${socialContext}\n对方叫${user.name || '用户'}，资料：${user.bio || '未填写'}。\n${buildMihuiTuningInstruction(tuning)}\n${session.encounter ? '你们在余烬酒吧相识，从现场面对面的交谈开始，跟随对话中的地点变化。' : '这是同城交友软件里的私人聊天。'}像真实的人一样回复：保留边界与主见，承接刚才的话，不复述设定，不写旁白，不替用户行动。${atCounter ? '这是吧台前的当面对话。用一句自然简短的台词接住对方的话，不发卡片、转账、位置或表情。只输出 JSON：{\"bubbles\":[\"一句台词\"],\"signal\":\"warm|neutral|cool\"}。' : `每轮必须拆成 1-3 个自然聊天气泡；每个气泡只承载一个连贯意思，不要为了凑数硬拆，也不要把长篇文字塞进一个气泡。所有人物均为成年人。\n你可以在情境自然时主动分享位置卡片，返回 location:{"name":"地点名","address":"可选地址"}；也可以偶尔主动转账，返回 transfer:{"amount":金额,"note":"可选留言"}。不要每轮都发卡片。若历史最后出现用户发来的待处理转账，你必须结合性格决定收下或退回，并返回 transferAction:"accept" 或 "return"。\n可以依据角色性格和当下情绪偶尔自然使用 0-1 个颜文字，不要每轮必用，也不要连续堆叠。可选颜文字：${MIHUI_KAOMOJI.join(' ')}\n只输出 JSON：{"bubbles":["气泡1","气泡2"],"signal":"warm|neutral|cool","location":null,"transfer":null,"transferAction":null}。bubbles 必须有 1-3 项；signal 只表示这一轮互动给你的主观感受，不直接给分。卡片或动作不需要时对应字段写 null。`}`,
         },
         ...history,
     ], mihuiReplyTemperature(tuning), 1400);
-    return normalizeMihuiReply(raw);
+    const reply = normalizeMihuiReply(raw);
+    return atCounter ? { bubbles: [reply.bubbles.join(' ')], signal: reply.signal } : reply;
 }
 
 export function buildMihuiRevealLine(character: CharacterProfile): string {
@@ -871,6 +875,25 @@ export function mihuiMessageSummary(message: MihuiMessage): string {
     return message.content;
 }
 
+export async function summarizeMihuiEncounter(api: APIConfig, session: MihuiSession) {
+    const name = session.persona.name;
+    const place = session.encounter ? '余烬酒吧' : '密会';
+    const lines = session.messages.map(message =>
+        (message.role === 'user' ? '用户' : name) + '：' + mihuiMessageSummary(message).slice(0, 240));
+    const journal = (session.diary || []).slice(0, 8).reverse().map(entry => entry.text).join('\n').slice(-2000);
+    const transcript = lines.join('\n');
+    const context = transcript.length > 10000 ? transcript.slice(0, 2000) + '\n…\n' + transcript.slice(-8000) : transcript;
+    try {
+        const summary = await callGlobalApi(api, [
+            { role: 'system', content: '根据密会记录，用角色第一人称写一段约 180 字的共同回忆，保留相识场景、具体话题、彼此偏好和确实约好的事。区分双方发言，不捏造关系或承诺。只输出回忆正文。' },
+            { role: 'user', content: [name, place, journal, context].join('\n') },
+        ], 0.35, 600);
+        return { summary: summary.slice(0, 1200), fallback: false };
+    } catch {
+        return { summary: [place, journal.slice(-500), lines.slice(-8).join('\n').slice(-800)].filter(Boolean).join('\n'), fallback: true };
+    }
+}
+
 export function buildMihuiCharacterCard(session: MihuiSession): CharacterExportData {
     const p = session.persona;
     const recent = session.messages.slice(-18).map(m => `${m.role === 'user' ? '用户' : p.name}：${mihuiMessageSummary(m)}`).join('\n');
@@ -880,7 +903,7 @@ export function buildMihuiCharacterCard(session: MihuiSession): CharacterExportD
         avatar: '',
         description: `${p.age}岁 · ${p.occupation} · ${p.city}\n${p.appearance}\n${p.personality}`,
         systemPrompt: `你是${p.name}，${p.age}岁的${p.gender}，职业是${p.occupation}，生活在${p.city}。\n外貌：${p.appearance}\n性格：${p.personality}\n社交方式：${p.socialStyle}\n关系倾向：${p.relationshipIntent}\n背景：${p.background}\n你与用户在「密会」相识，已经建立了真实连续的关系。保留自己的边界、生活与判断，不要把自己写成无条件迎合用户的工具。`,
-        worldview: `相识于同城交友软件「密会」。\n近期聊天：\n${recent}`,
+        worldview: `相识于${session.encounter ? "余烬酒吧" : "同城交友软件「密会」"}。\n近期聊天：\n${recent}`,
         memories: recent ? [{
             id: `mihui-memory-${Date.now()}`,
             date: new Date().toISOString().slice(0, 10),

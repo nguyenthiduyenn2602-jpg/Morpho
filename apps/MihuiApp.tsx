@@ -24,6 +24,7 @@ import {
     X,
 } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
+import LimoScene from '../components/LimoScene';
 import StreetDiary from '../components/StreetDiary';
 import MihuiStreet, { bartenderImage, streetDay, type Encounter } from '../components/MihuiStreet';
 import MihuiSocialSheet, { MihuiPixelAvatar } from '../components/MihuiSocialSheet';
@@ -41,6 +42,7 @@ import {
     buildMihuiFamiliarMemorySummary,
     buildMihuiRevealLine,
     buildMihuiCharacterCard,
+    summarizeMihuiEncounter,
     clampAffinity,
     DEFAULT_MIHUI_PREFERENCES,
     DEFAULT_MIHUI_GAZE,
@@ -152,7 +154,7 @@ const MihuiApp: React.FC = () => {
     const [state, setState] = useState<MihuiState>(() => loadMihuiState());
     const [screen, setScreen] = useState<Screen>(() => state.activeSessionId ? 'chat' : 'home');
     const [draftPrefs, setDraftPrefs] = useState<MihuiPreferences>(() => ({ ...state.preferences }));
-    const [streetOpen, setStreetOpen] = useState(false);
+    const [streetOpen, setStreetOpen] = useState(Boolean(state.activeSessionId && state.returnToStreet));
     const [diaryOpen, setDiaryOpen] = useState(false);
     const [writingDiary, setWritingDiary] = useState(false);
     const diaryBusy = useRef(false);
@@ -163,6 +165,8 @@ const MihuiApp: React.FC = () => {
     const [draft, setDraft] = useState('');
     const [selectedMessage, setSelectedMessage] = useState<MihuiMessage | null>(null);
     const [showProfile, setShowProfile] = useState(false);
+    const [linking, setLinking] = useState(false);
+    const linkBusy = useRef(false);
     const [showGraduation, setShowGraduation] = useState(false);
     const [showLocation, setShowLocation] = useState(false);
     const [showTransfer, setShowTransfer] = useState(false);
@@ -374,6 +378,7 @@ const MihuiApp: React.FC = () => {
                     index < 30 || item.encounter === 'bartender' || (item.encounter === 'singer' && item.visitDay === day)
                     || Boolean(item.diary?.length)),
                 activeSessionId: session.id,
+                returnToStreet: streetOpen,
             }));
             setScreen('chat');
             addToast(`匹配到 ${persona.name}`, 'success');
@@ -399,7 +404,7 @@ const MihuiApp: React.FC = () => {
     };
 
     const openSession = (id: string) => {
-        setState(prev => ({ ...prev, activeSessionId: id }));
+        setState(prev => ({ ...prev, activeSessionId: id, returnToStreet: streetOpen }));
         setScreen('chat');
     };
 
@@ -689,7 +694,8 @@ const MihuiApp: React.FC = () => {
             if (becameFull && requestSession.familiar && !requestSession.familiar.revealedAt) {
                 await revealFamiliar({ ...requestSession, affinity: nextAffinity, messages: [...settledMessages, ...assistantMessages] });
                 setShowGraduation(true);
-            } else if (becameFull) {
+            } else if (becameFull && !completedSession.familiar && !completedSession.graduatedAt) {
+                await addToNeuralLink(completedSession);
                 setShowGraduation(true);
             }
             const gazeContext: MihuiGazeContext | undefined = userMessage.type === 'location' && userMessage.location
@@ -698,8 +704,13 @@ const MihuiApp: React.FC = () => {
                     ? { type: 'transfer', amount: userMessage.transfer.amount, note: userMessage.transfer.note }
                     : undefined;
             void maybeTriggerGaze(completedSession, activeSession.affinity, nextAffinity, gazeContext);
+            return true;
         } catch (error: any) {
+            if (activeSession.encounter === 'bartender') {
+                updateActive(item => ({ ...item, messages: item.messages.filter(m => m.id !== userMessage.id) }));
+            }
             addToast(error?.message || '消息发送失败', 'error');
+            return false;
         } finally {
             setSending(false);
         }
@@ -821,7 +832,7 @@ const MihuiApp: React.FC = () => {
         }
     };
 
-    const regenerateLastReply = async () => {
+    const regenerateLastReply = async (editedText?: string) => {
         if (!activeSession || sending || regenerating) return;
         const messages = activeSession.messages;
         const targetIndex = messages.length - 1;
@@ -838,6 +849,11 @@ const MihuiApp: React.FC = () => {
         if (!history.some(message => message.role === 'user')) {
             addToast('匹配开场白暂不支持重新生成', 'info');
             return;
+        }
+        const previous = history[history.length - 1];
+        if (editedText !== undefined) {
+            if (previous.role !== 'user' || (previous.type && previous.type !== 'text') || !editedText.trim()) return;
+            history[history.length - 1] = { ...previous, content: editedText.trim() };
         }
         setSelectedMessage(null);
         setRegenerating(true);
@@ -867,6 +883,11 @@ const MihuiApp: React.FC = () => {
                 const retained = targetTurnId
                     ? session.messages.filter(message => message.turnId !== targetTurnId)
                     : session.messages.filter(message => message.id !== target.id);
+                if (editedText !== undefined) {
+                    const index = retained.findIndex(message => message.id === previous.id);
+                    if (index < 0) return session;
+                    retained[index] = history[history.length - 1];
+                }
                 retained.splice(Math.max(0, firstIndex), 0, ...replacements);
                 return { ...session, messages: retained, updatedAt: Date.now() };
             };
@@ -875,6 +896,7 @@ const MihuiApp: React.FC = () => {
             if (activeSession.familiar) await syncFamiliarContinuity(replacedSession)
                 .catch(error => console.warn('[Mihui] 重生成后的熟人记忆回写失败', error));
             addToast('已换一种回复，好感度保持不变', 'success');
+            return true;
         } catch (error: any) {
             addToast(error?.message || '重新生成失败', 'error');
         } finally {
@@ -893,29 +915,41 @@ const MihuiApp: React.FC = () => {
         addToast('消息已删除，好感度保持不变', 'success');
     };
 
-    const addToNeuralLink = async () => {
-        if (!activeSession) return;
-        const card = buildMihuiCharacterCard(activeSession);
+    const addToNeuralLink = async (target: MihuiSession) => {
+        if (target.familiar || target.graduatedAt || linkBusy.current) return;
+        linkBusy.current = true;
+        setLinking(true);
         try {
-            const existing = activeSession.linkedCharacterId && characters.find(item => item.id === activeSession.linkedCharacterId);
-            const created = existing || await addCharacter();
-            await updateCharacter(created.id, {
-                name: card.name,
-                description: card.description,
-                systemPrompt: card.systemPrompt,
-                worldview: card.worldview,
-                memories: activeSession.messages.length ? [{
-                    id: `mihui-memory-${Date.now()}`,
-                    date: new Date().toISOString(),
-                    summary: activeSession.messages.slice(-18).map(message => `${message.role === 'user' ? '用户' : card.name}：${mihuiMessageSummary(message)}`).join('\n'),
-                    mood: '从密会相识后的共同回忆',
-                }] : [],
-            });
-            updateActive(session => ({ ...session, linkedCharacterId: created.id, graduatedAt: Date.now() }));
-            setShowGraduation(false);
-            addToast(`${card.name} 已加入神经链接`, 'success');
+            const card = buildMihuiCharacterCard(target);
+            const { summary, fallback } = await summarizeMihuiEncounter(
+                palaceApi ? { ...apiConfig, ...palaceApi } : apiConfig, target);
+            const memory = {
+                id: 'mihui-memory-' + target.id,
+                date: new Date().toISOString().slice(0, 10),
+                summary,
+                mood: target.encounter ? '在余烬酒吧相识' : '在密会相识',
+            };
+            const id = target.linkedCharacterId || 'char-mihui-' + target.id;
+            const existing = characters.find(item => item.id === id);
+            if (existing) {
+                await updateCharacter(id, previous => ({
+                    memories: [...(previous.memories || []).filter(m => m.id !== memory.id), memory],
+                }));
+            } else {
+                await addCharacter({
+                    id, name: card.name, description: card.description,
+                    systemPrompt: card.systemPrompt, worldview: card.worldview,
+                    ...(target.encounter === 'bartender' ? { avatar: bartenderImage } : {}),
+                    memories: [memory],
+                });
+            }
+            updateActive(item => ({ ...item, linkedCharacterId: id, graduatedAt: Date.now() }));
+            if (fallback) addToast('回忆整理失败，已保存可用的日记与对话摘录', 'info');
         } catch (error: any) {
-            addToast(error?.message || '加入神经链接失败', 'error');
+            addToast(error?.message || '加入神经链接失败，请重试', 'error');
+        } finally {
+            setLinking(false);
+            linkBusy.current = false;
         }
     };
 
@@ -927,7 +961,9 @@ const MihuiApp: React.FC = () => {
     };
 
     const back = () => {
+        if (linkBusy.current || sending || regenerating) return;
         if (diaryOpen) return setDiaryOpen(false);
+        if (showGraduation) return setShowGraduation(false);
         if (showGazeSettings) return setShowGazeSettings(false);
         if (showTuning) return setShowTuning(false);
         if (showAppearance) return setShowAppearance(false);
@@ -1092,9 +1128,13 @@ const MihuiApp: React.FC = () => {
             <div className="absolute inset-0 z-50 bg-black/55 backdrop-blur-md grid place-items-center p-6">
                 <div className="w-full rounded-[2rem] bg-[var(--mh-panel)] p-6 text-center shadow-2xl">
                     <div className="mx-auto w-14 h-14 rounded-2xl bg-[var(--mh-soft)] text-[var(--mh-accent)] grid place-items-center"><Heart size={30} weight="fill" /></div>
-                    <h3 className="mt-4 text-2xl font-black text-slate-800">不只是一次匹配了</h3>
-                    <p className="mt-2 text-sm leading-6 text-slate-500">你和 {activeSession.persona.name} 已经积累了足够多的共同语境。可以把 ta 带回 Morpho，继续生活。</p>
-                    <button onClick={addToNeuralLink} className="mt-6 w-full rounded-2xl bg-[var(--mh-accent-strong)] py-3.5 text-sm font-black text-[var(--mh-on-accent)] flex items-center justify-center gap-2"><UserPlus size={18} />加入神经链接</button>
+                    <h3 className="mt-4 text-xl font-black text-[var(--mh-text)]">{activeSession.graduatedAt ? card.name + ' 已加入神经链接' : '好感度已满'}</h3>
+                    {activeSession.graduatedAt ? <>
+                        <p className="mt-3 text-sm leading-6 text-[var(--mh-text)]">相识回忆已存入角色卡。想让记忆宫殿也记住这段经历，可以选择「{card.name}」，点右上角设置，手动「导入旧记忆」。</p>
+                        <button onClick={() => { setShowGraduation(false); openApp(AppID.MemoryPalace); }}
+                            className="mt-5 w-full rounded-2xl bg-[var(--mh-accent-strong)] py-3 text-[var(--mh-on-accent)]">打开记忆宫殿</button>
+                    </> : <button disabled={linking} onClick={() => addToNeuralLink(activeSession)}
+                        className="mt-5 w-full rounded-2xl bg-[var(--mh-accent-strong)] py-3 text-[var(--mh-on-accent)]">{linking ? '正在整理回忆…' : '加入神经链接'}</button>}
                     <button onClick={() => { downloadCard(card); addToast('角色卡已下载', 'success'); }} className="mt-2 w-full rounded-2xl bg-slate-100 py-3.5 text-sm font-black text-slate-600 flex items-center justify-center gap-2"><DownloadSimple size={18} />下载角色卡</button>
                     <button onClick={() => setShowGraduation(false)} className="mt-3 text-xs font-bold text-slate-400">先继续聊聊</button>
                 </div>
@@ -1114,7 +1154,7 @@ const MihuiApp: React.FC = () => {
                     <div className="mx-auto mb-5 h-1 w-10 rounded-full bg-[var(--mh-soft-2)]" />
                     <p className="line-clamp-3 rounded-2xl bg-[var(--mh-panel)] px-4 py-3 text-xs leading-5 text-[var(--mh-muted)]">{mihuiMessageSummary(selectedMessage)}</p>
                     {canRegenerate && (
-                        <button onClick={regenerateLastReply} disabled={regenerating} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--mh-accent-strong)] py-3.5 text-sm font-black text-[var(--mh-on-accent)] disabled:opacity-50">
+                        <button onClick={() => void regenerateLastReply()} disabled={regenerating} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--mh-accent-strong)] py-3.5 text-sm font-black text-[var(--mh-on-accent)] disabled:opacity-50">
                             <ArrowClockwise size={18} className={regenerating ? 'animate-spin' : ''} />重新生成这次回复
                         </button>
                     )}
@@ -1349,6 +1389,16 @@ const MihuiApp: React.FC = () => {
     const renderChat = () => {
         if (!activeSession) return renderHome();
         const p = activeSession.persona;
+        if (activeSession.encounter === 'bartender') return <>
+            <LimoScene key={activeSession.id} session={activeSession} busy={sending || linking || openingMeetup || regenerating}
+                regenerate={regenerateLastReply}
+                back={back} profile={() => setShowProfile(true)} card={() => setShowGraduation(true)}
+                meetup={openMeetup} submit={async content => Boolean(await sendUserMessage({
+                    id: messageId(), timestamp: Date.now(), role: 'user', type: 'text', content,
+                }, content))}/>
+            {renderProfileSheet()}
+            {renderGraduation()}
+        </>;
         const stage = affinityStage(activeSession.affinity);
         return (
             <>
@@ -1403,7 +1453,7 @@ const MihuiApp: React.FC = () => {
                                 ) : message.content}
                             </div>
                             {message.role === 'assistant' && index === activeSession.messages.length - 1 && activeSession.messages.some(item => item.role === 'user') && (
-                                <button onClick={regenerateLastReply} disabled={sending || regenerating} className="mb-1 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--mh-soft-2)] text-[var(--mh-accent)] disabled:opacity-40" aria-label="重新生成最后一条回复">
+                                <button onClick={() => void regenerateLastReply()} disabled={sending || regenerating} className="mb-1 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--mh-soft-2)] text-[var(--mh-accent)] disabled:opacity-40" aria-label="重新生成最后一条回复">
                                     <ArrowClockwise size={14} className={regenerating ? 'animate-spin' : ''} />
                                 </button>
                             )}
@@ -1419,7 +1469,7 @@ const MihuiApp: React.FC = () => {
                         <button onClick={() => setShowLocation(true)} disabled={sending || regenerating} className="shrink-0 rounded-full bg-[var(--mh-soft)] px-3 py-1.5 text-[11px] font-bold text-[var(--mh-accent)] flex items-center gap-1 disabled:opacity-40"><MapPin size={14} />位置</button>
                         <button onClick={() => setShowTransfer(true)} disabled={sending || regenerating} className="shrink-0 rounded-full bg-[var(--mh-soft)] px-3 py-1.5 text-[11px] font-bold text-[var(--mh-accent)] flex items-center gap-1 disabled:opacity-40"><CurrencyCircleDollar size={14} />转账</button>
                         <button onClick={openMeetup} disabled={openingMeetup || sending || regenerating} className="shrink-0 rounded-full bg-[var(--mh-soft)] px-3 py-1.5 text-[11px] font-bold text-[var(--mh-accent)] flex items-center gap-1 disabled:opacity-40"><Sparkle size={14} />{openingMeetup ? '正在打开…' : '见面'}</button>
-                        {activeSession.affinity >= 100 && <button onClick={() => setShowGraduation(true)} className="shrink-0 rounded-full bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-700 flex items-center gap-1">{activeSession.familiar?.revealedAt ? <Heart size={14} weight="fill" /> : <UserPlus size={14} />}{activeSession.familiar?.revealedAt ? '原来是你' : '角色卡'}</button>}
+                        {(activeSession.affinity >= 100 || activeSession.graduatedAt) && <button onClick={() => setShowGraduation(true)} className="shrink-0 rounded-full bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-700 flex items-center gap-1">{activeSession.familiar?.revealedAt ? <Heart size={14} weight="fill" /> : <UserPlus size={14} />}{activeSession.familiar?.revealedAt ? '原来是你' : '角色卡'}</button>}
                     </div>
                     <div className="flex items-end gap-2">
                         <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} rows={1} placeholder="说点什么……" disabled={regenerating} className="max-h-28 min-h-11 flex-1 resize-none rounded-2xl bg-[var(--mh-soft)] px-4 py-3 text-sm text-[var(--mh-text)] outline-none focus:ring-2 focus:ring-[var(--mh-accent)] disabled:opacity-60" />
@@ -1439,7 +1489,7 @@ const MihuiApp: React.FC = () => {
 
     return (
         <div className="h-full w-full flex flex-col bg-[var(--mh-bg)] text-[var(--mh-text)] animate-fade-in relative overflow-hidden" style={themeStyle}>
-            <header className="shrink-0 px-4 pb-2 bg-[var(--mh-panel)] backdrop-blur-xl" style={{ paddingTop: 'var(--safe-top)' }}>
+            <header hidden={screen === 'chat' && activeSession?.encounter === 'bartender'} className="shrink-0 px-4 pb-2 bg-[var(--mh-panel)] backdrop-blur-xl" style={{ paddingTop: 'var(--safe-top)' }}>
                 <div className="h-12 flex items-center gap-3">
                     <button onClick={back} className="w-10 h-10 rounded-full grid place-items-center text-slate-600 hover:bg-black/5 active:scale-90 transition" aria-label="返回"><ArrowLeft size={24} /></button>
                     <div className="min-w-0 flex-1"><p className="text-[10px] font-bold tracking-[.3em] text-[var(--mh-accent)]">MIHUI</p><p className="font-black text-[var(--mh-text)]">{screen === 'match' ? '偏好设置' : '密会'}</p></div>
@@ -1448,6 +1498,7 @@ const MihuiApp: React.FC = () => {
                     {screen === 'home' && <button onClick={() => { setDraftTuning({ ...(state.tuning || DEFAULT_MIHUI_TUNING) }); setShowTuning(true); }} className="w-10 h-10 rounded-full bg-[var(--mh-soft)] text-[var(--mh-accent)] grid place-items-center" aria-label="密会调校"><Wrench size={20} /></button>}
                 </div>
             </header>
+            {linking && <div role="status" className="absolute inset-0 z-[75] grid place-items-center bg-black/50 text-white backdrop-blur-sm">好感已满，正在整理相识回忆…</div>}
             {matching && (
                 <div className="absolute inset-0 z-[70] grid place-items-center bg-[#160f13]/55 px-8 backdrop-blur-sm">
                     <div className="w-full max-w-xs rounded-[2rem] border border-white/10 bg-[#241b20] px-6 py-7 text-center shadow-2xl">
