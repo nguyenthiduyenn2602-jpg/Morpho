@@ -55,15 +55,16 @@ export const UpdateNotificationPopup: React.FC<{onClose: () => void}> = ({onClos
         <section role="dialog" aria-modal="true" aria-labelledby="morpho-release-title" className="morpho-release-sheet w-full max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl p-6 text-slate-800">
             <div className="morpho-release-stamp" aria-hidden="true">🦋</div><p className="text-xs font-bold tracking-widest morpho-release-kicker">MORPHO · {MORPHO_RELEASE.date}</p>
             <h2 id="morpho-release-title" className="mt-3 text-xl font-bold">{MORPHO_RELEASE.title}</h2>
-            <p className="morpho-release-intro">刚认识的那位，平时都在想些什么？</p>
+            <p className="morpho-release-intro">今晚，吧台边还空着一把高脚椅。</p>
             <div className="morpho-release-cards mt-5 space-y-4 text-sm leading-6">
                 <div>
-                    <h3 className="font-bold">点头像，逛逛 TA 的主页</h3>
-                    <p className="mt-1 text-slate-600">匹配后可以看网名、年龄、星座、个签和最近动态。头像由角色设定生成，可能是一幅小小的像素画，也可能是一个纯色。</p>
+                    <h3 className="font-bold">沿着红色雨棚，找到余烬</h3>
+                    <p className="mt-1 text-slate-600">打开「密会 → 漫游街区」，每天可领 200 街区币。花 80 买张门票，听听今晚的驻唱，随机拼桌，或坐到吧台边，和店主黎墨聊聊。</p>
                 </div>
                 <div>
-                    <h3 className="font-bold">熟悉一点，再多看一页</h3>
-                    <p className="mt-1 text-slate-600">好感达到 25 点「熟悉」，解锁近期连接人数、次数和记录。达到 50 点「暧昧」，解锁其他来客留下的印象标签。</p>
+                    <h3 className="font-bold">「想喝点什么？」</h3>
+                    <p className="mt-1 text-slate-600">点右下角的铅笔回复黎墨。想换个说法？打开「聊天记录」修改上一句，也可以让他重新回答。</p>
+                    <p className="mt-2 text-slate-600">密会新角色的好感度满 100 后，会自动加入「神经链接」，带上你们相识的回忆。</p>
                 </div>
             </div>
             <button type="button" onClick={view} className="morpho-release-primary mt-5 w-full rounded-2xl py-3 text-sm font-bold text-white">查看完整更新说明</button>

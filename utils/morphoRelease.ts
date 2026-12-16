@@ -14,7 +14,7 @@ const MEAL_MORPHO_RELEASE = {
     path: 'updates/morpho-2026-11-22.html',
 };
 
-export const MORPHO_RELEASE = {
+const SOCIAL_MORPHO_RELEASE = {
     id: 'morpho-2026-12-11', date: '2026.12.11',
     title: '密会 2.5 · 社交主页',
     subtitle: '点开头像，看看 TA 的另一面',
@@ -22,7 +22,15 @@ export const MORPHO_RELEASE = {
     path: 'updates/morpho-2026-12-11.html',
 };
 
-export const MORPHO_RELEASE_HISTORY = [MORPHO_RELEASE, MEAL_MORPHO_RELEASE, PREVIOUS_MORPHO_RELEASE];
+export const MORPHO_RELEASE = {
+    id: 'morpho-2026-12-16', date: '2026.12.16',
+    title: '密会 3.0 · 余烬酒吧',
+    subtitle: '漫游街区 · 吧台邂逅 · 交友日记',
+    seenKey: 'morpho_update_2026_12_16_seen',
+    path: 'updates/morpho-2026-12-16.html',
+};
+
+export const MORPHO_RELEASE_HISTORY = [MORPHO_RELEASE, SOCIAL_MORPHO_RELEASE, MEAL_MORPHO_RELEASE, PREVIOUS_MORPHO_RELEASE];
 
 let dismissedInSession = false;
 export function shouldShowMorphoRelease(): boolean {
