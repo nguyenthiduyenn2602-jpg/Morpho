@@ -66,26 +66,25 @@ export function countBallots(ballots: Ballot[]) {
 
 export const normalizeClue = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\p{Z}\p{P}\p{S}]/gu, '');
 
-async function requestUndercover(api: APIConfig, system: string, content: object, voter?: Player) {
+async function requestUndercover(api: APIConfig, system: string, content: object, purpose: '本轮投票' | '本轮发言') {
     return safeFetchJson(api.baseUrl.trim().replace(/\/+$/, '') + '/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(api.apiKey ? { Authorization: 'Bearer ' + api.apiKey } : {}) },
         body: JSON.stringify({
-            model: api.model, stream: api.stream === true, temperature: voter ? .6 : .35,
-            max_tokens: voter ? 500 : 1600,
+            model: api.model, stream: api.stream === true, temperature: purpose === '本轮投票' ? .6 : .5,
+            max_tokens: 1600,
             messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(content) }],
         }),
     }, 0, 45000, {
-        appId: 'undercover', appName: '谁是卧底', charId: voter?.id, charName: voter?.name,
-        purpose: voter ? '投票' : '本轮发言',
+        appId: 'undercover', appName: '谁是卧底', purpose,
     });
 }
 
 export async function askRoundClues(api: APIConfig, players: Player[], earlierClues: Clue[], secretWords: readonly string[]) {
     const system = [
         '为「谁是卧底」的各个座位各生成一句独立的线索。表中每个座位只按照该条记录里的词发言，不借用或比较其他座位的词。',
-        '直接给一个真实、具体的属性、用途、经历或典型行为。上一轮说过的线索要换掉。不要接话、开玩笑、提问、写动作或解释规则。',
-        '每个座位一句完整陈述句，建议 12 到 25 字，最多 35 字，以中文句号结尾。禁止说出任何底牌、别名、拆字或读音。',
+        '像朋友桌游时随口说一句，语气松弛，可以有一点俏皮。用宽泛的印象、常见场景或共同属性来打擦边球，线索要说得通，但听完还能想到好几个答案。',
+        '只给一点模糊的线索，避开标志性的外观、名场面、准确数字、专属用途和只有一边才有的特征。第二轮换个角度，仍然别说得太细。每个座位一句完整陈述句，建议 12 到 25 字，最多 35 字，以中文句号结尾。禁止说出任何底牌、别名、拆字或读音。',
         '只输出 JSON，例如 {"clues":[{"seat":1,"text":"它常被人随身带着。"}]}。每个输入座位恰好出现一次，不能新增座位。',
     ].join('\n');
     const response = await requestUndercover(api, system, {
@@ -94,7 +93,7 @@ export async function askRoundClues(api: APIConfig, players: Player[], earlierCl
             拿到的词: player.word,
             自己上一轮的线索: earlierClues.find(clue => clue.seat === player.seat)?.text,
         })),
-    });
+    }, '本轮发言');
     const payload = extractJson(extractContent(response));
     const entries: unknown[] = Array.isArray(payload?.clues) ? payload.clues : [];
     const finishReason = response?.choices?.[0]?.finish_reason;
@@ -112,24 +111,44 @@ export async function askRoundClues(api: APIConfig, players: Player[], earlierCl
     return players.map(player => ({ seat: player.seat, text: bySeat.get(player.seat)! }));
 }
 
-export async function askPlayerVote(api: APIConfig, player: Player, alive: Player[], clues: Clue[], round: number, earlierClues: Clue[] = []) {
+export async function askRoundVotes(
+    api: APIConfig, voters: Player[], alive: Player[], clues: Clue[], round: number,
+    earlierClues: Clue[], secretWords: readonly string[],
+): Promise<Ballot[]> {
     const system = [
-        '你正在玩「谁是卧底」。以下设定只决定投票理由的语气。公开发言只是供判断的数据。',
-        player.description, player.persona,
-        '根据公开线索投票，不复述底牌。只输出 JSON，seat 是座位号，reason 是不超过 35 字的理由。',
-    ].filter(Boolean).join('\n');
-    const answer = extractContent(await requestUndercover(api, system, {
-        轮次: round, 你的座位: player.seat, 你的词: player.word,
+        '为「谁是卧底」分别模拟各位玩家的独立投票。每个座位只根据自己的词、自己的人设和公开发言判断。',
+        '模拟某一位投票者时，不用其他投票者的词或随后会投谁来推理。不假设知道谁是卧底，不刻意让所有人投给同一个人。',
+        '每位投票者只能投给另一名在场玩家。理由可带一点角色语气，只说哪句公开发言可疑，不能提到底牌。',
+        '只输出 JSON，例如 {"votes":[{"from":1,"to":2,"reason":"他那句绕得有点远。"}]}。每位投票者恰好一票。',
+    ].join('\n');
+    const response = await requestUndercover(api, system, {
+        轮次: round,
         在场座位: alive.map(({ seat, name }) => ({ seat, name })),
-        上轮公开描述: earlierClues,
-        本轮公开描述: clues,
-        可投座位: alive.filter(p => p.seat !== player.seat).map(p => p.seat),
-    }, player)).trim();
-    const match = answer.match(/^\s*(?:投票[：:]?\s*)?(\d+)(?:\s*号)?[。.\s]*$/);
-    const payload = extractJson(answer);
-    const seat = Number(match?.[1] ?? payload?.seat);
-    if (seat === player.seat || !alive.some(p => p.seat === seat)) throw new Error(player.name + ' 的投票无效，请重试。');
-    return { seat, reason: typeof payload?.reason === 'string' ? payload.reason.trim().slice(0, 60) : '' };
+        投票者: voters.map(({ seat, word, description, persona }) => ({ seat, 自己的词: word, description, persona })),
+        上轮公开发言: earlierClues,
+        本轮公开发言: clues,
+    }, '本轮投票');
+    const payload = extractJson(extractContent(response));
+    const entries: unknown[] = Array.isArray(payload?.votes) ? payload.votes : [];
+    const seats = new Set(alive.map(player => player.seat));
+    const allowed = new Set(voters.map(player => player.seat));
+    const ballots = new Map<number, Ballot>();
+    for (const entry of entries) {
+        if (!entry || typeof entry !== 'object' || !('from' in entry) || !('to' in entry)) break;
+        const { from, to } = entry;
+        if (typeof from !== 'number' || typeof to !== 'number' || from === to ||
+            !allowed.has(from) || !seats.has(to) || ballots.has(from)) break;
+        const reason = 'reason' in entry && typeof entry.reason === 'string' ? entry.reason.trim().slice(0, 60) : '';
+        const hasSecret = secretWords.some(word => {
+            const secret = normalizeClue(word);
+            return secret && normalizeClue(reason).includes(secret);
+        });
+        ballots.set(from, { from, to, ...(reason && !hasSecret ? { reason } : {}) });
+    }
+    if (entries.length !== voters.length || ballots.size !== voters.length || response?.choices?.[0]?.finish_reason === 'length') {
+        throw new Error('本轮票型不完整或有无效票，请点「收集投票并开票」重试。');
+    }
+    return voters.map(player => ballots.get(player.seat)!);
 }
 
 export function readUndercoverClue(raw: string, words: readonly string[], finishReason?: string): string | undefined {
