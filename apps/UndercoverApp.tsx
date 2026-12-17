@@ -1,18 +1,21 @@
 import React, { useRef, useState } from 'react';
 import { ArrowLeft, Detective, Trophy } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
-import { askRoundVotes, askRoundClues, buildUndercoverRoster, countBallots, dealSeats, normalizeClue, type Ballot, type Clue } from '../utils/undercover';
+import { askRoundVotes, askRoundClues, askUndercoverTheater, buildUndercoverRoster, countBallots, dealSeats, normalizeClue, type Ballot, type Clue } from '../utils/undercover';
 import { builtinWordPairs, generateWordPairs, parseJudgeWords, validateWordPairs, wordsFor, wordTopics, type WordTopic } from '../utils/undercoverWords';
 import './UndercoverApp.css';
 
-type Result = { round: number; eliminated: number; tied: boolean; votes: Ballot[]; clues: Clue[] };
+type Result = { round: number; eliminated: number; tied: boolean; votes: Ballot[]; clues: Clue[]; abstained: number[]; random: boolean; voteFailed: boolean };
 type Game = ReturnType<typeof dealSeats> & {
     round: number;
     clues: Clue[];
     pendingVotes: Ballot[];
+    nextClues?: Clue[];
+    reusedClues?: boolean;
     results: Result[];
-    phase: 'describe' | 'vote' | 'between' | 'finished';
+    phase: 'describe' | 'vote' | 'finished';
     spyWins?: boolean;
+    theater?: string;
 };
 const wordsKey = 'morpho_undercover_extra_words_v1';
 const judgeWordsKey = 'morpho_undercover_judge_words_v1';
@@ -121,6 +124,28 @@ export default function UndercoverApp() {
         }
     }
 
+    async function writeTheater() {
+        if (game?.phase !== 'finished' || lock.current) return;
+        lock.current = true;
+        setBusy(true);
+        setError('');
+        try {
+            const theater = await askUndercoverTheater(apiConfig, {
+                玩家: game.players.map(({ name, seat, word, human, description, persona }) => ({
+                    name, seat, word, 玩家本人: Boolean(human), description, persona,
+                })),
+                卧底座位: game.spy, 胜方: game.spyWins ? '卧底' : '平民',
+                各轮结果: game.results,
+            });
+            setGame({ ...game, theater });
+        } catch (err) {
+            setError(err instanceof Error ? err.message : '小剧场生成失败，请重试。');
+        } finally {
+            lock.current = false;
+            setBusy(false);
+        }
+    }
+
     function addClue(current: Game, clue: Clue) {
         const clues = [...current.clues, clue];
         const living = current.players.length - current.results.length;
@@ -147,7 +172,9 @@ export default function UndercoverApp() {
                     return;
                 }
                 const players = alive.filter(player => !player.human && !game.clues.some(clue => clue.seat === player.seat));
-                const generated = await askRoundClues(apiConfig, players, earlierClues, game.players.map(player => player.word));
+                const generated = game.round === 2
+                    ? players.flatMap(player => (game.nextClues || []).filter(clue => clue.seat === player.seat))
+                    : await askRoundClues(apiConfig, players, earlierClues, game.players.map(player => player.word));
                 setRevealing(true);
                 const clues = [...game.clues];
                 for (const [index, clue] of generated.entries()) {
@@ -165,9 +192,18 @@ export default function UndercoverApp() {
                     setGame({ ...game, pendingVotes: [...votes] });
                 }
                 const voters = alive.filter(player => !player.human);
-                votes.push(...await askRoundVotes(apiConfig, voters, alive, game.clues, game.round,
-                    earlierClues, game.players.map(player => player.word)));
-                const leaders = countBallots(votes);
+                let voteFailed = false;
+                let nextClues: Clue[] = [];
+                try {
+                    const batch = await askRoundVotes(apiConfig, voters, alive, game.clues, game.round,
+                        earlierClues, game.players.map(player => player.word));
+                    votes.push(...batch.ballots);
+                    nextClues = batch.nextClues;
+                } catch {
+                    voteFailed = true;
+                }
+                const abstained = voters.filter(player => !votes.some(vote => vote.from === player.seat)).map(player => player.seat);
+                const leaders = votes.length ? countBallots(votes) : alive.map(player => player.seat);
                 const eliminated = leaders[Math.floor(Math.random() * leaders.length)];
                 const finished = eliminated === game.spy || game.round === 2;
                 const spyWins = finished && eliminated !== game.spy;
@@ -177,8 +213,16 @@ export default function UndercoverApp() {
                     catch { setError('积分已计入本次游玩，本地保存失败。'); }
                     setScores(next);
                 }
-                setGame({ ...game, pendingVotes: votes, phase: finished ? 'finished' : 'between', spyWins,
-                    results: [...game.results, { round: game.round, eliminated, votes, clues: game.clues, tied: leaders.length > 1 }] });
+                const result = { round: game.round, eliminated, votes, clues: game.clues,
+                    tied: votes.length > 0 && leaders.length > 1, abstained, random: !votes.length, voteFailed };
+                const nextPlayers = finished ? [] : voters.filter(player => player.seat !== eliminated);
+                const reusedClues = nextPlayers.some(player => !nextClues.some(clue => clue.seat === player.seat));
+                const prepared = nextPlayers.map(player => nextClues.find(clue => clue.seat === player.seat) ??
+                    game.clues.find(clue => clue.seat === player.seat)!);
+                setGame({
+                    ...game, results: [...game.results, result], spyWins, pendingVotes: [],
+                    ...(finished ? { phase: 'finished' } : { phase: 'describe', round: 2, clues: [], nextClues: prepared, reusedClues }),
+                });
             }
         } catch (err) {
             setError(err instanceof Error ? err.message : '请求失败，请重试。');
@@ -190,6 +234,7 @@ export default function UndercoverApp() {
     }
 
     const name = (seat: number) => game?.players.find(p => p.seat === seat)?.name;
+    const firstResult = game?.results[0];
     return <div className="undercover-app">
         <header><button aria-label="返回" disabled={busy || generating} onClick={closeApp}><ArrowLeft size={22}/></button>
             <h1><Detective weight="duotone" size={24}/>谁是卧底</h1>
@@ -240,7 +285,12 @@ export default function UndercoverApp() {
             </> : <>
                 <section>
                     <h2>{game.phase === 'finished' ? game.spyWins ? '卧底获胜 · +1 分' : '平民获胜' : '第 ' + game.round + ' / 2 轮'}</h2>
-                    <div className="undercover-roster">{game.players.map(p => {
+                    {game.round === 2 && game.phase !== 'finished' && firstResult && <p className="undercover-elimination" role="status">
+                        {name(firstResult.eliminated)} 在首轮出局，剩余 {alive.length} 位继续。
+                        {game.reusedClues && ' 部分玩家沿用首轮线索。'}
+                        {firstResult.random ? ' 首轮没有有效票，随机抽签淘汰。' : firstResult.abstained.length > 0 ? ' 无效票按弃票处理。' : ''}
+                    </p>}
+                    <div className="undercover-roster">{(game.phase === 'finished' ? game.players : alive).map(p => {
                         const out = game.results.some(r => r.eliminated === p.seat);
                         const reveal = !human || p.human || game.phase === 'finished';
                         return <div key={p.id}><b>{p.seat} 号 · {p.name}{p.human ? '（我）' : ''}</b>
@@ -256,8 +306,11 @@ export default function UndercoverApp() {
                     {turn?.human && <textarea aria-label="我的描述" placeholder="用一句话描述你的词" maxLength={100}
                         value={text} onChange={e => setText(e.target.value)}/>}
                 </section>
-                {game.results.map(r => <section key={r.round}>
+                {game.phase === 'finished' && game.results.map(r => <section key={r.round}>
                     <h2>第 {r.round} 轮 · {name(r.eliminated)} 出局</h2>
+                    {r.voteFailed && <p>AI 投票请求失败，按弃票处理。</p>}
+                    {r.abstained.length > 0 && <p>弃票 {r.abstained.map(seat => name(seat)).join('、')}</p>}
+                    {r.random && <p>没有有效票，从在场玩家中抽签淘汰一位。</p>}
                     {r.tied && <p>最高票并列，本轮从并列者中随机淘汰一位。</p>}
                     {r.round < game.round && <details><summary>查看本轮发言</summary>
                         {r.clues.map(clue => <p key={clue.seat}>{name(clue.seat)} · {clue.text}</p>)}
@@ -267,12 +320,19 @@ export default function UndercoverApp() {
                 {needsBallot && <section><h2>你要投谁？</h2><div className="undercover-roster">
                     {alive.filter(p => !p.human).map(p => <button key={p.id} disabled={busy} onClick={() => void advance(p.seat)}>{p.seat} 号 · {p.name}</button>)}
                 </div></section>}
-                {busy && <p role="status">{game.phase === 'vote' ? '正在开票…' : revealing ? '玩家正在依次发言…' : '玩家正在想怎么描述…'}</p>}
+                {busy && game.phase !== 'finished' && <p role="status">{game.phase === 'vote' ? '正在开票…' : revealing ? '玩家正在依次发言…' : '玩家正在想怎么描述…'}</p>}
                 {game.phase === 'describe' && <button className="undercover-primary" disabled={busy || Boolean(turn?.human && !text.trim())} onClick={() => void advance()}>
                     {turn?.human ? '提交描述' : '请玩家们发言'}
                 </button>}
                 {game.phase === 'vote' && !needsBallot && <button className="undercover-primary" disabled={busy} onClick={() => void advance()}>收集投票并开票</button>}
-                {game.phase === 'between' && <button className="undercover-primary" disabled={busy} onClick={() => { setError(''); setGame({ ...game, round: 2, clues: [], pendingVotes: [], phase: 'describe' }); }}>进入第二轮</button>}
+                {game.phase === 'finished' && <section className="undercover-theater">
+                    <h2>散场小剧场</h2>
+                    {game.theater ? <p>{game.theater}</p> : <>
+                        <p>最后一张底牌翻过来，桌边安静了一拍。原来{spy?.name}拿到的是「{spy?.word}」。</p>
+                        <p>{game.spyWins ? '卧底把赢到的那一分记下，桌边这才响起笑声。' : '平民赢了这一局，桌边有人把刚才的线索又念了一遍。'}</p>
+                        <button disabled={busy} onClick={() => void writeTheater()}>{busy ? '正在写尾声…' : '生成角色番外 · 1 次 API'}</button>
+                    </>}
+                </section>}
                 {game.phase === 'finished' && <button className="undercover-primary" disabled={busy} onClick={() => { setGame(undefined); setError(''); }}>再玩一局</button>}
                 {game.phase !== 'finished' && <button className="undercover-quiet" disabled={busy} onClick={() => {
                     if (window.confirm('结束这局并返回选人？本局不计分。')) { setGame(undefined); setError(''); }

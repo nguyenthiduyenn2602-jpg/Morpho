@@ -37,3 +37,6 @@
 
 .undercover-judge { margin-top:14px; padding-top:12px; border-top:1px solid #e6dfd0 }
 .undercover-judge label { font-weight:700 }
+
+.undercover-app .undercover-elimination { padding:8px 10px; background:#eceddf; border-radius:10px }
+.undercover-theater p { white-space:pre-wrap; overflow-wrap:anywhere }
