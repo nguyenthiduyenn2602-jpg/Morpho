@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ArrowLeft, Detective, Trophy } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
-import { askPlayer, buildUndercoverRoster, countBallots, dealSeats, normalizeClue, type Ballot, type Clue } from '../utils/undercover';
+import { askPlayerVote, askRoundClues, buildUndercoverRoster, countBallots, dealSeats, normalizeClue, type Ballot, type Clue } from '../utils/undercover';
 import { builtinWordPairs, generateWordPairs, parseJudgeWords, validateWordPairs, wordsFor, wordTopics, type WordTopic } from '../utils/undercoverWords';
 import './UndercoverApp.css';
 
@@ -145,13 +145,10 @@ export default function UndercoverApp() {
                     setText('');
                     return;
                 }
-                let current = game;
-                for (const player of alive.slice(game.clues.length)) {
-                    if (player.human) break;
-                    const clue = await askPlayer(apiConfig, player, alive, current.clues, game.round, false, earlierClues);
-                    addClue(current, { seat: player.seat, text: String(clue) });
-                    current = { ...current, clues: [...current.clues, { seat: player.seat, text: String(clue) }] };
-                }
+                const players = alive.filter(player => !player.human && !game.clues.some(clue => clue.seat === player.seat));
+                const generated = await askRoundClues(apiConfig, players, earlierClues, game.players.map(player => player.word));
+                const clues = [...game.clues, ...generated].sort((a, b) => a.seat - b.seat);
+                setGame({ ...game, clues, phase: clues.length === alive.length ? 'vote' : 'describe' });
             } else if (game.phase === 'vote') {
                 const votes = [...game.pendingVotes];
                 if (needsBallot && human) {
@@ -161,8 +158,7 @@ export default function UndercoverApp() {
                 }
                 for (const player of alive) {
                     if (votes.some(v => v.from === player.seat)) continue;
-                    const target = await askPlayer(apiConfig, player, alive, game.clues, game.round, true, earlierClues);
-                    if (typeof target === 'string') throw new Error('投票结果无法读取。');
+                    const target = await askPlayerVote(apiConfig, player, alive, game.clues, game.round, earlierClues);
                     const normalized = normalizeClue(target.reason);
                     const reason = game.players.some(p => normalized.includes(normalizeClue(p.word))) ? '' : target.reason;
                     votes.push({ from: player.seat, to: target.seat, reason });
