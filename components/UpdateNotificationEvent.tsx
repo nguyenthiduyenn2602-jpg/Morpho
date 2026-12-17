@@ -55,16 +55,15 @@ export const UpdateNotificationPopup: React.FC<{onClose: () => void}> = ({onClos
         <section role="dialog" aria-modal="true" aria-labelledby="morpho-release-title" className="morpho-release-sheet w-full max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl p-6 text-slate-800">
             <div className="morpho-release-stamp" aria-hidden="true">🦋</div><p className="text-xs font-bold tracking-widest morpho-release-kicker">MORPHO · {MORPHO_RELEASE.date}</p>
             <h2 id="morpho-release-title" className="mt-3 text-xl font-bold">{MORPHO_RELEASE.title}</h2>
-            <p className="morpho-release-intro">今晚，吧台边还空着一把高脚椅。</p>
+            <p className="morpho-release-intro">同一桌，只有一个人拿到了不同的词。</p>
             <div className="morpho-release-cards mt-5 space-y-4 text-sm leading-6">
                 <div>
-                    <h3 className="font-bold">沿着红色雨棚，找到余烬</h3>
-                    <p className="mt-1 text-slate-600">打开「密会 → 漫游街区」，每天可领 200 街区币。花 80 买张门票，听听今晚的驻唱，随机拼桌，或坐到吧台边，和店主黎墨聊聊。</p>
+                    <h3 className="font-bold">你来当裁判，还是也坐一桌？</h3>
+                    <p className="mt-1 text-slate-600">从小手机首页打开「谁是卧底」。你可以看四位 AI 表演，也可以一起发言投票。凑不齐四位时，Morpho、沈闻澜、沈闻序和黎墨会来补位。</p>
                 </div>
                 <div>
-                    <h3 className="font-bold">「想喝点什么？」</h3>
-                    <p className="mt-1 text-slate-600">点右下角的铅笔回复黎墨。想换个说法？打开「聊天记录」修改上一句，也可以让他重新回答。</p>
-                    <p className="mt-2 text-slate-600">密会新角色的好感度满 100 后，会自动加入「神经链接」，带上你们相识的回忆。</p>
+                    <h3 className="font-bold">听线索，猜谁在装镇定</h3>
+                    <p className="mt-1 text-slate-600">每局只有一名卧底，最多投两轮。票型和 AI 的投票理由一起揭晓，卧底撑到最后加 1 分。可以按主题抽词，裁判也可以自己出题。</p>
                 </div>
             </div>
             <button type="button" onClick={view} className="morpho-release-primary mt-5 w-full rounded-2xl py-3 text-sm font-bold text-white">查看完整更新说明</button>
