@@ -269,7 +269,7 @@ export default function UndercoverApp() {
                 </div></section>}
                 {busy && <p role="status">{game.phase === 'vote' ? '正在收票…' : '玩家正在想怎么描述…'}</p>}
                 {game.phase === 'describe' && <button className="undercover-primary" disabled={busy || Boolean(turn?.human && !text.trim())} onClick={() => void advance()}>
-                    {turn?.human ? '提交描述' : '请 AI 发言'}
+                    {turn?.human ? '提交描述' : '请玩家们发言'}
                 </button>}
                 {game.phase === 'vote' && !needsBallot && <button className="undercover-primary" disabled={busy} onClick={() => void advance()}>收集 AI 投票并开票</button>}
                 {game.phase === 'between' && <button className="undercover-primary" disabled={busy} onClick={() => { setError(''); setGame({ ...game, round: 2, clues: [], pendingVotes: [], phase: 'describe' }); }}>进入第二轮</button>}
