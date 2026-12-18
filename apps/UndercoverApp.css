@@ -30,7 +30,6 @@
 .undercover-app h2 small { display:inline; margin-left:5px; color:#52654f }
 .undercover-app .undercover-primary,.undercover-app .undercover-quiet { width:100%; margin-top:8px }
 .undercover-app .undercover-quiet { background:none; border-color:transparent }
-.undercover-clue { border-top:1px solid #e6dfd0; margin-top:8px; padding-top:8px; overflow-wrap:anywhere }
 .undercover-app textarea { width:100%; padding:9px; margin-top:8px; border-radius:10px; border:1px solid #cdd3bc; background:#fff; }
 .undercover-app .undercover-error { padding:10px; background:#f8ded6; border-radius:10px; color:#8c2e22 }
 
@@ -39,4 +38,79 @@
 .undercover-judge label { font-weight:700 }
 
 .undercover-app .undercover-elimination { padding:8px 10px; background:#eceddf; border-radius:10px }
-.undercover-theater p { white-space:pre-wrap; overflow-wrap:anywhere }
+
+.undercover-roster button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.undercover-roster .undercover-score { margin-left: auto; flex-shrink: 0 }
+.undercover-avatar {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    overflow: hidden;
+    border-radius: 13px;
+    background: #d9e2d6;
+    color: #365749;
+    font-weight: 700;
+}
+.undercover-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover }
+.undercover-avatar img[hidden] { display: none }
+.undercover-app .undercover-chat { background: #eef1e9; border-color: #dce3d7; padding: 14px }
+.undercover-chat-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.undercover-chat-heading small { color: #596b60 }
+.undercover-chat-notice {
+    text-align: center;
+    margin: 15px 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: #5d6b61;
+}
+.undercover-message {
+    --bubble: #fffcf6;
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+    margin: 0 4px 14px 0;
+    animation: undercover-message-in .2s ease-out both;
+}
+.undercover-message[data-seat="2"] { --bubble: #e3eddf }
+.undercover-message[data-seat="3"] { --bubble: #f6e8d9 }
+.undercover-message[data-seat="4"] { --bubble: #e5eaf4 }
+.undercover-sender {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #415549;
+    overflow-wrap: anywhere;
+}
+.undercover-sender span { font-size: 10px; color: #60776a }
+.undercover-message .undercover-bubble {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+    padding: 9px 12px;
+    margin: 4px 0 0;
+    border-radius: 4px 14px 14px 14px;
+    background: var(--bubble);
+    color: #293932;
+    box-shadow: 0 1px 3px #374e3220;
+    overflow-wrap: anywhere;
+}
+.undercover-theater { margin-top: 18px; border-top: 1px solid #d2ddce; padding-top: 3px }
+.undercover-app .undercover-theater h2 { font: 600 12px/1.65 system-ui,sans-serif; margin: 13px 0 }
+.undercover-theater > button { display: block; margin: 4px auto; min-height: 42px; font-size: 12px }
+@keyframes undercover-message-in {
+    from { opacity: 0; transform: translateY(4px) }
+    to { opacity: 1; transform: translateY(0) }
+}
+@media (prefers-reduced-motion: reduce) {
+    .undercover-message { animation: none }
+}

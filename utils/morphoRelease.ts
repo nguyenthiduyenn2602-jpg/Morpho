@@ -35,6 +35,7 @@ export const MORPHO_RELEASE = {
     title: '谁是卧底 · 上线啦',
     subtitle: '和四位 AI 同桌，听线索、找卧底',
     seenKey: 'morpho_update_2026_12_17_seen',
+    showOnStartup: false,
     path: 'updates/morpho-2026-12-17.html',
 };
 
@@ -42,7 +43,7 @@ export const MORPHO_RELEASE_HISTORY = [MORPHO_RELEASE, STREET_MORPHO_RELEASE, SO
 
 let dismissedInSession = false;
 export function shouldShowMorphoRelease(): boolean {
-    if (dismissedInSession) return false;
+    if (MORPHO_RELEASE.showOnStartup === false || dismissedInSession) return false;
     try { return localStorage.getItem(MORPHO_RELEASE.seenKey) !== '1'; } catch { return true; }
 }
 export function dismissMorphoRelease(): void {

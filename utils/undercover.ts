@@ -3,23 +3,23 @@ import { extractContent, extractJson, safeFetchJson } from './safeApi';
 
 import { builtinWordPairs, pairKey, type WordPair } from './undercoverWords';
 
-type CoreCharacter = Pick<CharacterProfile, 'id' | 'name' | 'description' | 'systemPrompt'>;
+type CoreCharacter = Pick<CharacterProfile, 'id' | 'name' | 'description' | 'systemPrompt'> & { avatar?: string };
 
 const guests: CoreCharacter[] = [
-    { id: 'char-morpho-builtin', name: 'Morpho', description: '电子蝴蝶，私人执事与生活助理。',
+    { id: 'char-morpho-builtin', name: 'Morpho', avatar: './morpho/head.png', description: '电子蝴蝶，私人执事与生活助理。',
         systemPrompt: '温柔、机灵，办事可靠。爱用很正经的语气说一句怪话，偶尔自己拆台。' },
-    { id: 'shen-wenlan', name: '沈闻澜', description: '双胞胎哥哥，公司副总。',
+    { id: 'shen-wenlan', name: '沈闻澜', avatar: './assets/limited-encounter/shen-wenlan.jpg', description: '双胞胎哥哥，公司副总。',
         systemPrompt: '聪明又松弛，嘴上漫不经心，喜欢精准拆穿别人的话。偶尔坏笑着抛个冷梗。' },
-    { id: 'shen-wenxu', name: '沈闻序', description: '双胞胎弟弟，活泼直球。',
+    { id: 'shen-wenxu', name: '沈闻序', avatar: './assets/limited-encounter/shen-wenxu.png', description: '双胞胎弟弟，活泼直球。',
         systemPrompt: '热情、话快、反应写在脸上。对可疑线索会脱口接话，乐于把别人的梗接下去。' },
-    { id: 'undercover-limo', name: '黎墨', description: '余烬酒吧老板兼调酒师。',
+    { id: 'undercover-limo', name: '黎墨', avatar: './mihui/limo.webp', description: '余烬酒吧老板兼调酒师。',
         systemPrompt: '温润、从容，善于倾听。总会等别人说完，有时用一句轻轻的吐槽把桌上的人逗笑。' },
 ];
 
 export function buildUndercoverRoster(characters: CoreCharacter[]) {
     const linked = characters.filter(char => char.name.trim() && char.name !== 'New Character');
-    const candidates = linked.map(({ id, name, description, systemPrompt }) => ({
-        id, name, description, systemPrompt, guest: false,
+    const candidates = linked.map(({ id, name, avatar, description, systemPrompt }) => ({
+        id, name, avatar, description, systemPrompt, guest: false,
     }));
     if (linked.length >= 4) return candidates;
     return [...candidates, ...guests.filter(guest =>
@@ -31,6 +31,7 @@ export interface Player {
     id: string;
     seat: number;
     name: string;
+    avatar?: string;
     description?: string;
     persona?: string;
     word: string;
@@ -41,7 +42,7 @@ export type Ballot = { from: number; to: number; reason?: string };
 
 export function dealSeats(characters: CoreCharacter[], previousPair?: string, wordPairs: readonly WordPair[] = builtinWordPairs, fixedWordOrder = false) {
     const roster = characters.map(char => ({
-        id: char.id, name: char.name, description: char.description, persona: char.systemPrompt,
+        id: char.id, name: char.name, avatar: char.avatar, description: char.description, persona: char.systemPrompt,
     }));
     const fresh = wordPairs.filter(pair => pairKey(pair) !== previousPair);
     const options = fresh.length ? fresh : wordPairs;
@@ -184,15 +185,23 @@ export function readUndercoverClue(raw: string, words: readonly string[], finish
     return sentence;
 }
 
-export async function askUndercoverTheater(api: APIConfig, context: object) {
+export async function askUndercoverTheater(api: APIConfig, context: object, seats: number[]): Promise<Clue[]> {
     const system = [
         "写一段桌游结束后的中文小剧场，沿用见面剧情《夜班放映室》的松弛群像写法。",
         "从翻开底牌的一刻接着写，围绕真实的词、线索和淘汰结果展开，不能改判。",
-        "用一两个动作带起场面，穿插几句短对白，角色可以插话、停顿或轻轻吐槽。语气自然，保留各自人设，不平均分台词，不替玩家写动作或台词。",
-        "控制在 120 到 200 字，只返回正文。",
+        "写 3 到 6 条玩家群聊消息。每条一句简短口语，可以吐槽、接话、自嘲或顺手复盘一句，保留各自人设，允许同个座位再次接话。禁止旁白、动作描写和代裁判发言。",
+        "只返回 JSON，例如 {\"messages\":[{\"seat\":1,\"text\":\"你们刚才那票投得可真整齐。\"}]}。seat 必须是本局玩家的座位号，每条最多 65 字。",
     ].join("\n");
     const response = await requestUndercover(api, system, context, "结算小剧场");
-    const text = extractContent(response).trim();
-    if (!text || ["length", "max_tokens"].includes(response?.choices?.[0]?.finish_reason)) throw new Error("小剧场没有写完，可以重试。");
-    return text;
+    const payload = extractJson(extractContent(response));
+    const entries: unknown[] = Array.isArray(payload?.messages) ? payload.messages : [];
+    const messages: Clue[] = [];
+    for (const entry of entries.slice(0, 6)) {
+        if (!entry || typeof entry !== 'object' || !('seat' in entry) || !('text' in entry)) continue;
+        const seat = readSeat(entry.seat);
+        if (!seats.includes(seat) || typeof entry.text !== 'string' || !entry.text.trim()) continue;
+        messages.push({ seat, text: Array.from(entry.text.trim()).slice(0, 65).join('') });
+    }
+    if (messages.length < 2) throw new Error('小剧场没有写完，可以重试。');
+    return messages;
 }

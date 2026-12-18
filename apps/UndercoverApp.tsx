@@ -1,7 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Detective, Trophy } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
-import { askRoundVotes, askRoundClues, askUndercoverTheater, buildUndercoverRoster, countBallots, dealSeats, type Ballot, type Clue } from '../utils/undercover';
+import { askRoundVotes, askRoundClues, askUndercoverTheater, buildUndercoverRoster, countBallots, dealSeats, type Ballot, type Clue, type Player } from '../utils/undercover';
 import { builtinWordPairs, generateWordPairs, parseJudgeWords, validateWordPairs, wordsFor, wordTopics, type WordTopic } from '../utils/undercoverWords';
 import './UndercoverApp.css';
 
@@ -15,11 +15,34 @@ type Game = ReturnType<typeof dealSeats> & {
     results: Result[];
     phase: 'describe' | 'vote' | 'finished';
     spyWins?: boolean;
-    theater?: string;
+    theater?: Clue[];
 };
 const wordsKey = 'morpho_undercover_extra_words_v1';
 const judgeWordsKey = 'morpho_undercover_judge_words_v1';
 const scoreKey = 'morpho_undercover_scores_v1';
+
+function ChatAvatar({ player }: { player: Pick<Player, 'name' | 'avatar'> }) {
+    return <span className="undercover-avatar" aria-hidden="true">
+        {Array.from(player.name)[0] || '·'}
+        {player.avatar && <img src={player.avatar} alt="" onError={event => { event.currentTarget.hidden = true; }}/>}
+    </span>;
+}
+
+function TableChat({ players, messages }: { players: Player[]; messages: Clue[] }) {
+    return <div className="undercover-messages">
+        {messages.map(({ seat, text }, index) => {
+            const player = players.find(item => item.seat === seat);
+            if (!player) return null;
+            return <div className="undercover-message" data-seat={seat} key={seat + '-' + index}>
+                <ChatAvatar player={player}/>
+                <div>
+                    <div className="undercover-sender">{player.name}<span>{seat} 号</span></div>
+                    <p className="undercover-bubble">{text}</p>
+                </div>
+            </div>;
+        })}
+    </div>;
+}
 
 export default function UndercoverApp() {
     const { characters, apiConfig, closeApp } = useOS();
@@ -44,6 +67,13 @@ export default function UndercoverApp() {
     const [revealing, setRevealing] = useState(false);
     const [error, setError] = useState('');
     const lock = useRef(false);
+    const chatEnd = useRef<HTMLDivElement>(null);
+    const visibleClueCount = game?.clues.length || 0;
+    const activeRound = game?.round;
+    const theater = game?.theater;
+    useEffect(() => {
+        if (visibleClueCount || theater) chatEnd.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, [visibleClueCount, activeRound, theater]);
     const previousPair = useRef<string | undefined>(undefined);
     const roster = buildUndercoverRoster(characters);
     const chosenIds = selected?.filter(id => roster.some(c => c.id === id)) ??
@@ -129,8 +159,8 @@ export default function UndercoverApp() {
                     name, seat, word, description, persona,
                 })),
                 卧底座位: game.spy, 胜方: game.spyWins ? '卧底' : '平民',
-                各轮结果: game.results,
-            });
+                各轮结果: game.results, 已发群聊: defaultTheater,
+            }, game.players.map(player => player.seat));
             setGame({ ...game, theater });
         } catch (err) {
             setError(err instanceof Error ? err.message : '小剧场生成失败，请重试。');
@@ -213,6 +243,12 @@ export default function UndercoverApp() {
 
     const name = (seat: number) => game?.players.find(p => p.seat === seat)?.name;
     const firstResult = game?.results[0];
+    const civilian = game?.players.find(player => player.seat !== game.spy);
+    const defaultTheater: Clue[] = spy && civilian ? [
+        { seat: spy.seat, text: '我的词是「' + spy.word + '」。刚才点头点得我自己都快信了。' },
+        { seat: civilian.seat, text: '等等，我拿的是「' + civilian.word + '」。你刚才那句，拿去描述半个词库都行。' },
+        { seat: spy.seat, text: game?.spyWins ? '谢谢各位，这一分主要靠大家不追问。' : '被你们逮到了。下次我争取少点两次头。' },
+    ] : [];
     return <div className="undercover-app">
         <header><button aria-label="返回" disabled={busy || generating} onClick={closeApp}><ArrowLeft size={22}/></button>
             <h1><Detective weight="duotone" size={24}/>谁是卧底</h1>
@@ -230,7 +266,7 @@ export default function UndercoverApp() {
                     <div className="undercover-roster">{roster.map(c => <button key={c.id}
                         aria-pressed={chosenIds.includes(c.id)} disabled={!chosenIds.includes(c.id) && chosenIds.length >= 4}
                         onClick={() => setSelected(chosenIds.includes(c.id) ? chosenIds.filter(id => id !== c.id) : [...chosenIds, c.id])}>
-                        <span>{c.name}{c.guest && <small>内置 NPC</small>}</span><small><Trophy size={14}/> {scores[c.id] || 0}</small>
+                        <ChatAvatar player={c}/><span>{c.name}{c.guest && <small>内置 NPC</small>}</span><small className="undercover-score"><Trophy size={14}/> {scores[c.id] || 0}</small>
                     </button>)}</div>
                 </section>
                 <section>
@@ -271,11 +307,27 @@ export default function UndercoverApp() {
                         </div>;
                     })}</div>
                 </section>
-                <section>
-                    <h2>公开发言</h2>
-                    {game.clues.map(c => <div className="undercover-clue" key={c.seat}><b>{c.seat} 号 · {name(c.seat)}</b><p>{c.text}</p></div>)}
-                    {!game.clues.length && !game.skippedClues.length && <p>请按座位顺序描述自己的词。</p>}
-                    {game.skippedClues.length > 0 && <p role="status">{game.skippedClues.map(seat => name(seat)).join('、')}未返回可公开的线索，本轮跳过发言。</p>}
+                <section className="undercover-chat" aria-label="对局群聊">
+                    <div className="undercover-chat-heading"><h2>对局群聊</h2><small>{alive.length} 位在场</small></div>
+                    {game.results.filter(result => result.round < game.round).map(result => <React.Fragment key={result.round}>
+                        <div className="undercover-chat-notice">第 {result.round} 轮</div>
+                        <TableChat players={game.players} messages={result.clues}/>
+                        <div className="undercover-chat-notice">{name(result.eliminated)} 出局</div>
+                    </React.Fragment>)}
+                    <div className="undercover-chat-notice">第 {game.round} 轮</div>
+                    <div aria-live="polite">
+                        <TableChat players={game.players} messages={game.clues}/>
+                        {!game.clues.length && !game.skippedClues.length && <div className="undercover-chat-notice">等待玩家发言</div>}
+                        {game.skippedClues.length > 0 && <div className="undercover-chat-notice">
+                            {game.skippedClues.map(seat => name(seat)).join('、')}本轮跳过发言
+                        </div>}
+                    </div>
+                    {game.phase === 'finished' && <div className="undercover-theater">
+                        <h2 className="undercover-chat-notice">散场小剧场 · {game.spyWins ? '卧底获胜' : '平民获胜'}</h2>
+                        <TableChat players={game.players} messages={[...defaultTheater, ...(game.theater || [])]}/>
+                        {!game.theater && <button disabled={busy} onClick={() => void writeTheater()}>{busy ? '大家正在打字…' : '继续群聊 · 1 次 API'}</button>}
+                    </div>}
+                    <div ref={chatEnd} />
                 </section>
                 {game.phase === 'finished' && game.results.map(r => <section key={r.round}>
                     <h2>第 {r.round} 轮 · {name(r.eliminated)} 出局</h2>
@@ -294,14 +346,6 @@ export default function UndercoverApp() {
                     请玩家们发言
                 </button>}
                 {game.phase === 'vote' && <button className="undercover-primary" disabled={busy} onClick={() => void advance()}>收集投票并开票</button>}
-                {game.phase === 'finished' && <section className="undercover-theater">
-                    <h2>散场小剧场</h2>
-                    {game.theater ? <p>{game.theater}</p> : <>
-                        <p>最后一张底牌翻过来，桌边安静了一拍。原来{spy?.name}拿到的是「{spy?.word}」。</p>
-                        <p>{game.spyWins ? '卧底把赢到的那一分记下，桌边这才响起笑声。' : '平民赢了这一局，桌边有人把刚才的线索又念了一遍。'}</p>
-                        <button disabled={busy} onClick={() => void writeTheater()}>{busy ? '正在写尾声…' : '生成角色番外 · 1 次 API'}</button>
-                    </>}
-                </section>}
                 {game.phase === 'finished' && <button className="undercover-primary" disabled={busy} onClick={() => { setGame(undefined); setError(''); }}>再玩一局</button>}
                 {game.phase !== 'finished' && <button className="undercover-quiet" disabled={busy} onClick={() => {
                     if (window.confirm('结束这局并返回选人？本局不计分。')) { setGame(undefined); setError(''); }
