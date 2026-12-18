@@ -31,7 +31,6 @@ export interface Player {
     id: string;
     seat: number;
     name: string;
-    human?: boolean;
     description?: string;
     persona?: string;
     word: string;
@@ -40,11 +39,10 @@ export interface Player {
 export type Clue = { seat: number; text: string };
 export type Ballot = { from: number; to: number; reason?: string };
 
-export function dealSeats(characters: CoreCharacter[], playing: boolean, name: string, previousPair?: string, wordPairs: readonly WordPair[] = builtinWordPairs, fixedWordOrder = false) {
+export function dealSeats(characters: CoreCharacter[], previousPair?: string, wordPairs: readonly WordPair[] = builtinWordPairs, fixedWordOrder = false) {
     const roster = characters.map(char => ({
-        id: char.id, name: char.name, description: char.description, persona: char.systemPrompt, human: false,
+        id: char.id, name: char.name, description: char.description, persona: char.systemPrompt,
     }));
-    if (playing) roster.push({ id: 'human', name, description: '', persona: '', human: true });
     const fresh = wordPairs.filter(pair => pairKey(pair) !== previousPair);
     const options = fresh.length ? fresh : wordPairs;
     const pair = options[Math.floor(Math.random() * options.length)];
@@ -95,20 +93,23 @@ export async function askRoundClues(api: APIConfig, players: Player[], earlierCl
         })),
     }, '本轮发言');
     const payload = extractJson(extractContent(response));
-    const entries: unknown[] = Array.isArray(payload?.clues) ? payload.clues : [];
-    const valid = readClueBatch(entries, players, secretWords, response?.choices?.[0]?.finish_reason);
-    if (entries.length !== players.length || valid.length !== players.length) {
-        throw new Error('本轮发言不完整或包含底牌，请点「请玩家们发言」重试。');
-    }
-    return valid;
+    const entries: unknown[] = Array.isArray(payload) ? payload : Array.isArray(payload?.clues) ? payload.clues : [];
+    return readClueBatch(entries, players, secretWords, response?.choices?.[0]?.finish_reason);
+}
+
+function readSeat(value: unknown) {
+    if (typeof value === 'number') return value;
+    if (typeof value !== 'string') return NaN;
+    return Number(value.trim().match(/^(\d+)\s*号?$/)?.[1]);
 }
 
 function readClueBatch(entries: unknown[], players: Player[], secretWords: readonly string[], finishReason?: string): Clue[] {
     const bySeat = new Map<number, string>();
     for (const entry of entries) {
         if (!entry || typeof entry !== 'object' || !('seat' in entry) || !('text' in entry)) continue;
-        const { seat, text } = entry;
-        if (typeof seat !== 'number' || typeof text !== 'string' || bySeat.has(seat)) continue;
+        const seat = readSeat(entry.seat);
+        const { text } = entry;
+        if (!players.some(player => player.seat === seat) || typeof text !== 'string' || bySeat.has(seat)) continue;
         const clue = readUndercoverClue(text, secretWords, finishReason);
         if (clue) bySeat.set(seat, clue);
     }
@@ -149,11 +150,6 @@ export async function askRoundVotes(
 export function readRoundVotes(payload: unknown, voters: Player[], alive: Player[], secretWords: readonly string[]): Ballot[] {
     const entries: unknown[] = Array.isArray(payload) ? payload :
         payload && typeof payload === 'object' && 'votes' in payload && Array.isArray(payload.votes) ? payload.votes : [];
-    const readSeat = (value: unknown) => {
-        if (typeof value === 'number') return value;
-        if (typeof value !== 'string') return NaN;
-        return Number(value.trim().match(/^(\d+)\s*号?$/)?.[1]);
-    };
     const seats = new Set(alive.map(player => player.seat));
     const allowed = new Set(voters.map(player => player.seat));
     const ballots = new Map<number, Ballot>();
@@ -177,13 +173,15 @@ export function readRoundVotes(payload: unknown, voters: Player[], alive: Player
 export function readUndercoverClue(raw: string, words: readonly string[], finishReason?: string): string | undefined {
     if (finishReason === 'length' || finishReason === 'max_tokens') return;
     const clue = raw.trim().replace(/^[「“"]|[」”"]$/g, '').trim();
-    if (Array.from(clue).length > 35 || !/^[^。.!！？?\r\n*#：:]+[。.]$/u.test(clue)) return;
+    if (!/^[^。.!！？?\r\n*#：:]+[。.!！]?$/u.test(clue) || /(?:…|，|、|；|,|;)$/.test(clue)) return;
+    const sentence = /[。.!！]$/.test(clue) ? clue : clue + '。';
+    if (Array.from(sentence).length > 35) return;
     const normalized = normalizeClue(clue);
     if (!normalized || words.some(word => {
         const secret = normalizeClue(word);
         return secret && normalized.includes(secret);
     })) return;
-    return clue;
+    return sentence;
 }
 
 export async function askUndercoverTheater(api: APIConfig, context: object) {

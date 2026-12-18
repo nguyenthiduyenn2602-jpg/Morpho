@@ -58,8 +58,8 @@ export const UpdateNotificationPopup: React.FC<{onClose: () => void}> = ({onClos
             <p className="morpho-release-intro">同一桌，只有一个人拿到了不同的词。</p>
             <div className="morpho-release-cards mt-5 space-y-4 text-sm leading-6">
                 <div>
-                    <h3 className="font-bold">你来当裁判，还是也坐一桌？</h3>
-                    <p className="mt-1 text-slate-600">从小手机首页打开「谁是卧底」。你可以看四位 AI 表演，也可以一起发言投票。凑不齐四位时，Morpho、沈闻澜、沈闻序和黎墨会来补位。</p>
+                    <h3 className="font-bold">你来主持这一桌</h3>
+                    <p className="mt-1 text-slate-600">从小手机首页打开「谁是卧底」。选四位 AI 对局，由你当裁判。凑不齐四位时，Morpho、沈闻澜、沈闻序和黎墨会来补位。</p>
                 </div>
                 <div>
                     <h3 className="font-bold">听线索，猜谁在装镇定</h3>

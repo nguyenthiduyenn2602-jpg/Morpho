@@ -1,15 +1,15 @@
 import React, { useRef, useState } from 'react';
 import { ArrowLeft, Detective, Trophy } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
-import { askRoundVotes, askRoundClues, askUndercoverTheater, buildUndercoverRoster, countBallots, dealSeats, normalizeClue, type Ballot, type Clue } from '../utils/undercover';
+import { askRoundVotes, askRoundClues, askUndercoverTheater, buildUndercoverRoster, countBallots, dealSeats, type Ballot, type Clue } from '../utils/undercover';
 import { builtinWordPairs, generateWordPairs, parseJudgeWords, validateWordPairs, wordsFor, wordTopics, type WordTopic } from '../utils/undercoverWords';
 import './UndercoverApp.css';
 
-type Result = { round: number; eliminated: number; tied: boolean; votes: Ballot[]; clues: Clue[]; abstained: number[]; random: boolean; voteFailed: boolean };
+type Result = { round: number; eliminated: number; tied: boolean; votes: Ballot[]; clues: Clue[]; skippedClues: number[]; abstained: number[]; random: boolean; voteFailed: boolean };
 type Game = ReturnType<typeof dealSeats> & {
     round: number;
     clues: Clue[];
-    pendingVotes: Ballot[];
+    skippedClues: number[];
     nextClues?: Clue[];
     reusedClues?: boolean;
     results: Result[];
@@ -22,8 +22,7 @@ const judgeWordsKey = 'morpho_undercover_judge_words_v1';
 const scoreKey = 'morpho_undercover_scores_v1';
 
 export default function UndercoverApp() {
-    const { characters, userProfile, apiConfig, closeApp } = useOS();
-    const [playing, setPlaying] = useState(true);
+    const { characters, apiConfig, closeApp } = useOS();
     const [topic, setTopic] = useState<WordTopic>('混合');
     const [selected, setSelected] = useState<string[]>();
     const [judgeWords, setJudgeWords] = useState(() => {
@@ -41,7 +40,6 @@ export default function UndercoverApp() {
     });
     const [generating, setGenerating] = useState(false);
     const [wordStatus, setWordStatus] = useState('');
-    const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const [revealing, setRevealing] = useState(false);
     const [error, setError] = useState('');
@@ -51,12 +49,9 @@ export default function UndercoverApp() {
     const chosenIds = selected?.filter(id => roster.some(c => c.id === id)) ??
         (roster.some(c => c.guest) ? roster.slice(0, 4).map(c => c.id) : []);
     const alive = game?.players.filter(p => !game.results.some(r => r.eliminated === p.seat)) || [];
-    const turn = game?.phase === 'describe' ? alive[game.clues.length] : undefined;
-    const human = game?.players.find(p => p.human);
-    const needsBallot = game?.phase === 'vote' && alive.some(p => p.human) && !game.pendingVotes.some(v => v.from === human?.seat);
     const spy = game?.players.find(p => p.seat === game.spy);
 
-    const manual = !playing && topic === '自定义';
+    const manual = topic === '自定义';
     const imported = parseJudgeWords(judgeWords).pairs;
     const wordPool = manual ? imported : wordsFor(topic, savedPairs);
     const unsavedWords = manual && judgeDraft.trim() !== judgeWords.trim();
@@ -89,11 +84,10 @@ export default function UndercoverApp() {
         }
         const chosen = chosenIds.map(id => roster.find(c => c.id === id)).filter(c => c !== undefined);
         if (chosen.length !== 4 || !wordPool.length) return;
-        const deal = dealSeats(chosen, playing, userProfile.name || '我', previousPair.current, wordPool, manual);
+        const deal = dealSeats(chosen, previousPair.current, wordPool, manual);
         previousPair.current = deal.pair;
         setError('');
-        setText('');
-        setGame({ ...deal, round: 1, clues: [], pendingVotes: [], results: [], phase: 'describe' });
+        setGame({ ...deal, round: 1, clues: [], skippedClues: [], results: [], phase: 'describe' });
     }
 
     async function expandWords() {
@@ -131,8 +125,8 @@ export default function UndercoverApp() {
         setError('');
         try {
             const theater = await askUndercoverTheater(apiConfig, {
-                玩家: game.players.map(({ name, seat, word, human, description, persona }) => ({
-                    name, seat, word, 玩家本人: Boolean(human), description, persona,
+                玩家: game.players.map(({ name, seat, word, description, persona }) => ({
+                    name, seat, word, description, persona,
                 })),
                 卧底座位: game.spy, 胜方: game.spyWins ? '卧底' : '平民',
                 各轮结果: game.results,
@@ -146,32 +140,15 @@ export default function UndercoverApp() {
         }
     }
 
-    function addClue(current: Game, clue: Clue) {
-        const clues = [...current.clues, clue];
-        const living = current.players.length - current.results.length;
-        setGame({ ...current, clues, phase: clues.length === living ? 'vote' : 'describe' });
-    }
-
-    async function advance(choice?: number) {
+    async function advance() {
         if (!game || lock.current) return;
         setError('');
         lock.current = true;
         setBusy(true);
         try {
             const earlierClues = game.results.flatMap(result => result.clues);
-            if (game.phase === 'describe' && turn) {
-                if (turn.human) {
-                    const clue = text.trim();
-                    if (!clue) return;
-                    if (normalizeClue(clue).includes(normalizeClue(turn.word))) {
-                        setError('描述里出现了你的词，换个说法吧。');
-                        return;
-                    }
-                    addClue(game, { seat: turn.seat, text: clue });
-                    setText('');
-                    return;
-                }
-                const players = alive.filter(player => !player.human && !game.clues.some(clue => clue.seat === player.seat));
+            if (game.phase === 'describe') {
+                const players = alive.filter(player => !game.clues.some(clue => clue.seat === player.seat) && !game.skippedClues.includes(player.seat));
                 const generated = game.round === 2
                     ? players.flatMap(player => (game.nextClues || []).filter(clue => clue.seat === player.seat))
                     : await askRoundClues(apiConfig, players, earlierClues, game.players.map(player => player.word));
@@ -183,26 +160,21 @@ export default function UndercoverApp() {
                     setGame({ ...game, clues: [...clues] });
                 }
                 clues.sort((a, b) => a.seat - b.seat);
-                setGame({ ...game, clues, phase: clues.length === alive.length ? 'vote' : 'describe' });
+                const skippedClues = [...game.skippedClues, ...players.filter(player => !generated.some(clue => clue.seat === player.seat)).map(player => player.seat)];
+                setGame({ ...game, clues, skippedClues, phase: clues.length + skippedClues.length === alive.length ? 'vote' : 'describe' });
             } else if (game.phase === 'vote') {
-                const votes = [...game.pendingVotes];
-                if (needsBallot && human) {
-                    if (!alive.some(p => p.seat === choice && !p.human)) return;
-                    votes.push({ from: human.seat, to: choice! });
-                    setGame({ ...game, pendingVotes: [...votes] });
-                }
-                const voters = alive.filter(player => !player.human);
+                const votes: Ballot[] = [];
                 let voteFailed = false;
                 let nextClues: Clue[] = [];
                 try {
-                    const batch = await askRoundVotes(apiConfig, voters, alive, game.clues, game.round,
+                    const batch = await askRoundVotes(apiConfig, alive, alive, game.clues, game.round,
                         earlierClues, game.players.map(player => player.word));
                     votes.push(...batch.ballots);
                     nextClues = batch.nextClues;
                 } catch {
                     voteFailed = true;
                 }
-                const abstained = voters.filter(player => !votes.some(vote => vote.from === player.seat)).map(player => player.seat);
+                const abstained = alive.filter(player => !votes.some(vote => vote.from === player.seat)).map(player => player.seat);
                 const leaders = votes.length ? countBallots(votes) : alive.map(player => player.seat);
                 const eliminated = leaders[Math.floor(Math.random() * leaders.length)];
                 const finished = eliminated === game.spy || game.round === 2;
@@ -213,15 +185,21 @@ export default function UndercoverApp() {
                     catch { setError('积分已计入本次游玩，本地保存失败。'); }
                     setScores(next);
                 }
-                const result = { round: game.round, eliminated, votes, clues: game.clues,
+                const result = { round: game.round, eliminated, votes, clues: game.clues, skippedClues: game.skippedClues,
                     tied: votes.length > 0 && leaders.length > 1, abstained, random: !votes.length, voteFailed };
-                const nextPlayers = finished ? [] : voters.filter(player => player.seat !== eliminated);
-                const reusedClues = nextPlayers.some(player => !nextClues.some(clue => clue.seat === player.seat));
-                const prepared = nextPlayers.map(player => nextClues.find(clue => clue.seat === player.seat) ??
-                    game.clues.find(clue => clue.seat === player.seat)!);
+                const nextPlayers = finished ? [] : alive.filter(player => player.seat !== eliminated);
+                let reusedClues = false;
+                const prepared = nextPlayers.flatMap(player => {
+                    const next = nextClues.find(clue => clue.seat === player.seat);
+                    if (next) return [next];
+                    const previous = game.clues.find(clue => clue.seat === player.seat);
+                    if (!previous) return [];
+                    reusedClues = true;
+                    return [previous];
+                });
                 setGame({
-                    ...game, results: [...game.results, result], spyWins, pendingVotes: [],
-                    ...(finished ? { phase: 'finished' } : { phase: 'describe', round: 2, clues: [], nextClues: prepared, reusedClues }),
+                    ...game, results: [...game.results, result], spyWins,
+                    ...(finished ? { phase: 'finished' } : { phase: 'describe', round: 2, clues: [], skippedClues: [], nextClues: prepared, reusedClues }),
                 });
             }
         } catch (err) {
@@ -243,12 +221,8 @@ export default function UndercoverApp() {
             {!game ? <>
                 <section>
                     <h2>挑四位玩家</h2>
+                    <p>你是裁判，可以查看所有人的词和身份，并主持每轮发言和开票。</p>
                     <p>每局一名卧底。两轮后还在场，卧底加 1 分。</p>
-                    <div className="undercover-modes">
-                        <button aria-pressed={playing} onClick={() => { setPlaying(true); if (topic === '自定义') setTopic('混合'); }}>我也参赛</button>
-                        <button aria-pressed={!playing} onClick={() => setPlaying(false)}>我当裁判</button>
-                    </div>
-                    <p>{playing ? '你和四位 AI 一起描述、投票，只能看到自己的词。' : '四位 AI 对局，你可以查看全部词语，控制每轮进度。'}</p>
                 </section>
                 <section>
                     <h2>选择角色 <small>{chosenIds.length} / 4</small></h2>
@@ -258,7 +232,6 @@ export default function UndercoverApp() {
                         onClick={() => setSelected(chosenIds.includes(c.id) ? chosenIds.filter(id => id !== c.id) : [...chosenIds, c.id])}>
                         <span>{c.name}{c.guest && <small>内置 NPC</small>}</span><small><Trophy size={14}/> {scores[c.id] || 0}</small>
                     </button>)}</div>
-                    {playing && <p>我的卧底积分 {scores.human || 0}</p>}
                 </section>
                 <section>
                     <h2>词库</h2>
@@ -266,12 +239,12 @@ export default function UndercoverApp() {
                         <option>混合</option>
                         {wordTopics.map(item => <option key={item}>{item}</option>)}
                         <option disabled={!savedPairs.length}>AI 新词</option>
-                        {!playing && <option disabled={!imported.length}>自定义</option>}
+                        <option disabled={!imported.length}>自定义</option>
                     </select></label>
                     <p>当前主题有 {wordPool.length} 组词，开局随机抽取。</p>
                     <button disabled={generating} onClick={() => void expandWords()}>{generating ? '正在出题…' : '生成新词对 · 全局 API'}</button>
                     {wordStatus && <p role="status">{wordStatus}</p>}
-                    {!playing && <div className="undercover-judge">
+                    <div className="undercover-judge">
                         <label htmlFor="undercover-judge-words">裁判自定义词对</label>
                         <p>每行一组，格式为 AA--BB。左边是平民词，右边是卧底词。</p>
                         <textarea id="undercover-judge-words" rows={4} placeholder={'汽水--果汁\n豆浆--牛奶'}
@@ -279,7 +252,7 @@ export default function UndercoverApp() {
                         <button onClick={importWords}>导入并使用</button>
                         {judgeStatus && <p role="status">{judgeStatus}</p>}
                         {unsavedWords && <p>本次修改还未导入。</p>}
-                    </div>}
+                    </div>
                 </section>
                 <button className="undercover-primary" disabled={generating || unsavedWords || !wordPool.length || chosenIds.length !== 4} onClick={start}>发词开局</button>
             </> : <>
@@ -292,19 +265,17 @@ export default function UndercoverApp() {
                     </p>}
                     <div className="undercover-roster">{(game.phase === 'finished' ? game.players : alive).map(p => {
                         const out = game.results.some(r => r.eliminated === p.seat);
-                        const reveal = !human || p.human || game.phase === 'finished';
-                        return <div key={p.id}><b>{p.seat} 号 · {p.name}{p.human ? '（我）' : ''}</b>
-                            <small>{out ? '出局' : '在场'}{reveal ? ' · ' + p.word : ''}
-                            {(!human || game.phase === 'finished') && p.seat === game.spy ? ' · 卧底' : ''}</small>
+                        return <div key={p.id}><b>{p.seat} 号 · {p.name}</b>
+                            <small>{out ? '出局' : '在场'} · {p.word}
+                            {p.seat === game.spy ? ' · 卧底' : ''}</small>
                         </div>;
                     })}</div>
                 </section>
                 <section>
                     <h2>公开发言</h2>
                     {game.clues.map(c => <div className="undercover-clue" key={c.seat}><b>{c.seat} 号 · {name(c.seat)}</b><p>{c.text}</p></div>)}
-                    {!game.clues.length && <p>请按座位顺序描述自己的词。</p>}
-                    {turn?.human && <textarea aria-label="我的描述" placeholder="用一句话描述你的词" maxLength={100}
-                        value={text} onChange={e => setText(e.target.value)}/>}
+                    {!game.clues.length && !game.skippedClues.length && <p>请按座位顺序描述自己的词。</p>}
+                    {game.skippedClues.length > 0 && <p role="status">{game.skippedClues.map(seat => name(seat)).join('、')}未返回可公开的线索，本轮跳过发言。</p>}
                 </section>
                 {game.phase === 'finished' && game.results.map(r => <section key={r.round}>
                     <h2>第 {r.round} 轮 · {name(r.eliminated)} 出局</h2>
@@ -314,17 +285,15 @@ export default function UndercoverApp() {
                     {r.tied && <p>最高票并列，本轮从并列者中随机淘汰一位。</p>}
                     {r.round < game.round && <details><summary>查看本轮发言</summary>
                         {r.clues.map(clue => <p key={clue.seat}>{name(clue.seat)} · {clue.text}</p>)}
+                        {r.skippedClues.length > 0 && <p>跳过发言 {r.skippedClues.map(seat => name(seat)).join("、")}</p>}
                     </details>}
                     {r.votes.map(v => <p key={v.from}><b>{name(v.from)} → {name(v.to)}</b>{v.reason ? ' · ' + v.reason : ''}</p>)}
                 </section>)}
-                {needsBallot && <section><h2>你要投谁？</h2><div className="undercover-roster">
-                    {alive.filter(p => !p.human).map(p => <button key={p.id} disabled={busy} onClick={() => void advance(p.seat)}>{p.seat} 号 · {p.name}</button>)}
-                </div></section>}
                 {busy && game.phase !== 'finished' && <p role="status">{game.phase === 'vote' ? '正在开票…' : revealing ? '玩家正在依次发言…' : '玩家正在想怎么描述…'}</p>}
-                {game.phase === 'describe' && <button className="undercover-primary" disabled={busy || Boolean(turn?.human && !text.trim())} onClick={() => void advance()}>
-                    {turn?.human ? '提交描述' : '请玩家们发言'}
+                {game.phase === 'describe' && <button className="undercover-primary" disabled={busy} onClick={() => void advance()}>
+                    请玩家们发言
                 </button>}
-                {game.phase === 'vote' && !needsBallot && <button className="undercover-primary" disabled={busy} onClick={() => void advance()}>收集投票并开票</button>}
+                {game.phase === 'vote' && <button className="undercover-primary" disabled={busy} onClick={() => void advance()}>收集投票并开票</button>}
                 {game.phase === 'finished' && <section className="undercover-theater">
                     <h2>散场小剧场</h2>
                     {game.theater ? <p>{game.theater}</p> : <>

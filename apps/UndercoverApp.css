@@ -23,7 +23,7 @@
 .undercover-app button[aria-pressed=true],.undercover-app .undercover-primary {
     background:#385848; color:#fff9ee; border-color:#385848;
 }
-.undercover-modes,.undercover-roster { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0; }
+.undercover-roster { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0; }
 .undercover-roster button,.undercover-roster div { min-width:0; overflow-wrap:anywhere; text-align:left }
 .undercover-roster div { border:1px solid #dfdfce; padding:7px 10px; border-radius:10px }
 .undercover-app small { display:flex; align-items:center; gap:4px; font-size:12px; }
