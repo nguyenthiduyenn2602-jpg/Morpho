@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Morpho · 圣诞礼物</title>
+<style>
+* { box-sizing: border-box }
+html, body { width:100%; height:100%; margin:0; overflow:hidden }
+body { background:#080509; color:#ffe6ee }
+main { position:relative; width:100%; height:100%; height:100dvh; overflow:hidden;
+    background:radial-gradient(ellipse at 50% 85%,#281020 0%,#130a15 26%,#080509 59%,#050305 86%) }
+canvas { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:grab }
+canvas:active { cursor:grabbing }
+.greeting { position:absolute; left:0; right:0; text-align:center; pointer-events:none; bottom:7.4%;
+    color:#ffe2ec; font:italic 400 clamp(25px,6.9vw,46px)/1.1 "Edwardian Script ITC","Apple Chancery","Segoe Script",Georgia,serif;
+    text-shadow:0 0 18px #ed77a582; letter-spacing:-.035em }
+</style>
+</head>
+<body>
+<main>
+<canvas role="img" aria-label="粉色星火组成的圣诞树，柔粉光带在树身盘旋"></canvas>
+<div class="greeting" id="christmas-greeting">Merry Christmas</div>
+</main>
+<script>
+if (new URLSearchParams(location.search).has('card')) document.getElementById('christmas-greeting').hidden = true;
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d');
+const TAU = Math.PI*2;
+const colors = ['255,184,214','255,220,235','241,118,175','226,157,204','255,244,239','255,201,178'];
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const CONFIG = { glitter:3500, blooms:44, speed:.22, turns:5.12, gravity:14 };
+let w, h, cx, crown, base, radius, height, ratio;
+let angle = 0, velocity = CONFIG.speed;
+let now = 0, last = 0, gesture, frameId;
+const sparks = [];
+const starfield = [];
+const blooms = [];
+let randomSeed = 5238;
+function rand() {
+    randomSeed = (Math.imul(randomSeed,1664525)+1013904223)>>>0;
+    return randomSeed / 4294967296;
+}
+for(let i=0;i<CONFIG.glitter;i++){
+    let t = Math.pow(rand(),.68);
+    sparks.push({t, theta:rand()*TAU, r:.18+.82*Math.sqrt(rand()), size:rand(), light:rand(),
+        phase:rand()*TAU, rate:1+rand()*3, color:colors[Math.floor(rand()*colors.length)]});
+}
+for(let i=0;i<340;i++) starfield.push({x:rand(),y:rand(),s:rand(),phase:rand()*TAU});
+function makeBloom(x,y,t,size,seed,color=colors[Math.floor(rand()*colors.length)]){
+    const rays=Array.from({length:12},()=>({a:rand()*TAU,s:.4+rand()*.8,phase:rand()*TAU}));
+    return {x,y,t,size,seed,color,rays};
+}
+for(let i=0;i<CONFIG.blooms;i++){
+    const t=.055+.93*rand();
+    blooms.push({...makeBloom(0,0,t,rand(),rand()*5),theta:rand()*TAU,r:rand()*.8});
+}
+const clicks=[];
+function resize(){
+    const {width, height:viewportHeight}=canvas.getBoundingClientRect();
+    w=width; h=viewportHeight;
+    ratio=Math.min(devicePixelRatio || 1,2);
+    canvas.width=Math.round(w*ratio); canvas.height=Math.round(h*ratio);
+    ctx.setTransform(ratio,0,0,ratio,0,0);
+    height=Math.min(h*.59,w*1.27,590);
+    crown=h*.455-height*.5;
+    base=crown+height;
+    cx=w*.5;
+    radius=Math.min(height*.365,w*.405);
+    if (reduced) draw(last || 1);
+}
+function glow(x,y,r,color,opacity){
+    const light=ctx.createRadialGradient(x,y,0,x,y,r);
+    light.addColorStop(0,'rgba('+color+','+opacity+')');
+    light.addColorStop(.32,'rgba('+color+','+(opacity*.32)+')');
+    light.addColorStop(1,'rgba('+color+',0)');
+    ctx.fillStyle=light; ctx.fillRect(x-r,y-r,r*2,r*2);
+}
+function project(t,theta,spread){
+    const a=theta+angle;
+    const z=Math.sin(a)*spread*t;
+    const perspective=1+.13*z;
+    return [cx+Math.cos(a)*radius*t*spread*perspective,crown+height*t+z*radius*.19,z];
+}
+function star(x,y,r,t){
+    glow(x,y,r*1.85,'255,137,188',.29);
+    glow(x,y,r*.66,'255,222,235',.72);
+    ctx.lineWidth=.75;
+    ctx.strokeStyle='rgba(255,225,238,.22)';
+    ctx.beginPath();
+    for(let i=0;i<10;i++){
+        const a=i*Math.PI/5-Math.PI/2;
+        const d=r*(i%2?.38:1);
+        ctx.lineTo(x+Math.cos(a)*d,y+Math.sin(a)*d);
+    }
+    ctx.closePath(); ctx.stroke();
+    for(let i=0;i<105;i++){
+        const edge=i%10, t=(i*.61803398875)%1;
+        const a=edge*Math.PI/5-Math.PI/2, b=a+Math.PI/5;
+        const r1=r*(edge%2?.38:1), r2=r*(edge%2?1:.38);
+        const xx=x+(1-t)*Math.cos(a)*r1+t*Math.cos(b)*r2+Math.sin(i*10.7)*1.5;
+        const yy=y+(1-t)*Math.sin(a)*r1+t*Math.sin(b)*r2+Math.cos(i*9.3)*1.5;
+        ctx.fillStyle='rgba(255,211,232,'+(.22+.62*Math.sin(i+now*1.5)**2)+')';
+        ctx.beginPath();ctx.arc(xx,yy,.28+(i%7)*.066,0,TAU);ctx.fill();
+    }
+    ctx.save(); ctx.translate(x,y);
+    for (const [extent,thickness,rotation,alpha] of [[r*2.1,1.2,0,.7],[r*1.65,1.5,Math.PI/2,.9],[r*.9,.85,.77,.56],[r*.9,.85,-.77,.56]]) {
+        ctx.save(); ctx.rotate(rotation);
+        const ray=ctx.createLinearGradient(-extent,0,extent,0);
+        ray.addColorStop(0,'rgba(255,193,221,0)');
+        ray.addColorStop(.5,'rgba(255,241,247,'+alpha+')');
+        ray.addColorStop(1,'rgba(255,193,221,0)');
+        ctx.fillStyle=ray;
+        ctx.beginPath(); ctx.moveTo(-extent,0); ctx.lineTo(0,-thickness); ctx.lineTo(extent,0); ctx.lineTo(0,thickness); ctx.fill();
+        ctx.restore();
+    }
+    ctx.restore();
+    glow(x,y,r*.32,'255,250,252',.92+.07*Math.sin(t*3));
+}
+function firework(b,age,x,y,size){
+    if (age<0 || age>1.1) return;
+    const fade=Math.min(1,age*5)*Math.max(0,1-age/1.1);
+    for(const ray of b.rays){
+        const pix=size*ray.s;
+        const ox=Math.cos(ray.a)*pix, oy=Math.sin(ray.a)*pix;
+        const point = p=>[x+ox*(1-Math.exp(-p*1.85)),y+oy*(1-Math.exp(-p*1.85))+p*p*CONFIG.gravity];
+        const [xx,yy]=point(age); const [px,py]=point(Math.max(0,age-.17));
+        const alpha=fade*(.25+.55*Math.sin(ray.phase+age*5)**2);
+        const trail=ctx.createLinearGradient(px,py,xx,yy);
+        trail.addColorStop(0,'rgba('+b.color+',0)');
+        trail.addColorStop(1,'rgba('+b.color+','+alpha+')');
+        ctx.strokeStyle=trail; ctx.lineWidth=.62;
+        ctx.beginPath();ctx.moveTo(px,py);ctx.quadraticCurveTo((px+xx)*.5,(py+yy)*.5-1,xx,yy);ctx.stroke();
+        ctx.fillStyle='rgba('+b.color+','+alpha+')';
+        ctx.beginPath();ctx.arc(xx,yy,.68,0,TAU);ctx.fill();
+    }
+}
+function ribbon(front){
+    for(let i=0;i<410;i++){
+        const start=.045+.95*i/410,end=.045+.95*(i+1)/410;
+        const strand=t=>project(t,Math.PI*.92-CONFIG.turns*TAU*t,1.075);
+        const [x,y,z]=strand(start),[xx,yy,zz]=strand(end);
+        if (((z+zz)/2>=0)!==front) continue;
+        const alpha=(front?.45+.44*Math.max(0,z):.12)*Math.min(1,start*8);
+        ctx.lineCap='round';
+        for(const [line,opacity,color,offset] of [[8,.10,'220,110,168',0],[4.7,.28,'238,133,185',0],[2.55,.58,'255,170,212',0],[.95,.82,'255,235,247',-.65]]){
+            ctx.lineWidth=line*(.46+.54*Math.sqrt(start))*Math.min(1.1,radius/105);
+            ctx.strokeStyle='rgba('+color+','+(alpha*opacity)+')';
+            ctx.beginPath();ctx.moveTo(x,y+offset);ctx.lineTo(xx,yy+offset);ctx.stroke();
+        }
+    }
+}
+function draw(timestamp){
+    now=timestamp*.001;
+    const dt=Math.min(.04,(timestamp-last)*.001 || 0);last=timestamp;
+    if (!gesture && !reduced){ angle+=velocity*dt; velocity+=(CONFIG.speed-velocity)*dt*1.35; }
+    ctx.clearRect(0,0,w,h);
+    glow(cx,base+radius*.14,radius*1.42,'244,102,163',.11);
+    glow(cx-radius*1.27,crown+height*.44,radius*.86,'160,71,137',.14);
+    glow(cx+radius*1.02,crown-height*.12,radius*.74,'152,62,119',.11);
+    for(const s of starfield){
+        const opacity=(.15+.35*(.5+.5*Math.sin(now*1.3+s.phase)))*s.s;
+        ctx.fillStyle='rgba(255,204,229,'+opacity+')';
+        ctx.beginPath();ctx.arc(s.x*w,s.y*h,.22+s.s*.55,0,TAU);ctx.fill();
+    }
+    ctx.save();ctx.translate(cx,base+radius*.19);ctx.scale(1,.19);
+    glow(0,0,radius*1.18,'255,125,186',.25);ctx.restore();
+    ribbon(false);
+    for(const p of sparks){
+        const [x,y,z]=project(p.t,p.theta,p.r);
+        const shimmer=.48+.52*Math.sin(now*p.rate+p.phase)**2;
+        const brightness=(.22+p.light*.91)*shimmer*(.84+z*.24);
+        const size=(.27+Math.pow(p.size,4)*1.12)*(1+z*.15);
+        if(p.size>.966&&shimmer>.73) glow(x,y,4.4,'252,141,194',brightness*.44);
+        ctx.fillStyle='rgba('+(p.light>.83&&shimmer>.62?'255,233,243':p.color)+','+Math.min(.96,brightness)+')';
+        ctx.beginPath();ctx.arc(x,y,size,0,TAU);ctx.fill();
+    }
+    for(const b of blooms){
+        const [x,y,z]=project(b.t,b.theta,b.r);
+        firework(b,(now*.62+b.seed)%2.2,x,y,(.04+.09*b.t)*radius*(.68+b.size*.55)*(1+z*.16));
+    }
+    ribbon(true);
+    star(cx,crown,Math.max(22,radius*.24),now);
+    for(let i=clicks.length-1;i>=0;i--){
+        const b=clicks[i];
+        firework(b,now-b.seed,b.x,b.y,b.size);
+        if(now-b.seed>1.2) clicks.splice(i,1);
+    }
+    if(!reduced || clicks.length) frameId=requestAnimationFrame(draw);
+}
+canvas.addEventListener('pointerdown',e=>{
+    if (gesture) return;
+    canvas.setPointerCapture(e.pointerId);
+    gesture={id:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,time:performance.now(),drag:false};
+});
+canvas.addEventListener('pointermove',e=>{
+    if(gesture?.id!==e.pointerId)return;
+    const g=gesture;
+    if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>7)g.drag=true;
+    if(g.drag){
+        const time=performance.now(),delta=e.clientX-g.lastX;
+        angle+=delta*.015;
+        velocity=Math.max(-2,Math.min(2,delta*.015/Math.max(.016,(time-g.time)/1000)));
+        g.time=time;g.lastX=e.clientX;
+        if(reduced)draw(time);
+    }
+});
+function finish(e,burst){
+    if(gesture?.id!==e.pointerId)return;
+    if(burst && !gesture.drag){
+        for(const [dx,dy,scale,delay] of [[0,0,1,0],[-16,-9,.49,.07],[17,7,.51,.12]]){
+            clicks.push(makeBloom(e.clientX+dx,e.clientY+dy,0,radius*.36*scale,performance.now()*.001+delay));
+        }
+        if(reduced){cancelAnimationFrame(frameId);frameId=requestAnimationFrame(draw);}
+    }
+    gesture=undefined;
+}
+canvas.addEventListener('pointerup',e=>finish(e,true));
+canvas.addEventListener('pointercancel',e=>finish(e,false));
+window.addEventListener('resize',resize);
+resize();
+if(!reduced)frameId=requestAnimationFrame(draw);
+</script>
+</body>
+</html>
