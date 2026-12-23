@@ -600,6 +600,38 @@ export const DB = {
     });
   },
 
+  getChristmasLetterSamples: async (charId: string, start: number, end: number): Promise<Array<{ month: number; role: 'user' | 'assistant'; content: string }>> => {
+    const db = await openDB();
+    type Sample = { month: number; role: 'user' | 'assistant'; content: string };
+    return new Promise((resolve, reject) => {
+      const index = db.transaction(STORE_MESSAGES, 'readonly').objectStore(STORE_MESSAGES).index('charId');
+      const request = index.openCursor(IDBKeyRange.only(charId));
+      const buckets = new Map<number, { early: Sample[]; late: Sample[] }>();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) {
+          resolve([...buckets].sort(([a], [b]) => a - b).flatMap(([, bucket]) => [...bucket.early, ...bucket.late]));
+          return;
+        }
+        const message = cursor.value as Message;
+        if (!message.groupId && message.type === 'text' && (message.role === 'user' || message.role === 'assistant') &&
+            message.timestamp >= start && message.timestamp < end && message.content?.trim()) {
+          const month = new Date(message.timestamp + 8 * 3600000).getUTCMonth() + 1;
+          const sample = { month, role: message.role, content: message.content.trim() };
+          const bucket = buckets.get(month) ?? { early: [], late: [] };
+          if (bucket.early.length < 2) bucket.early.push(sample);
+          else {
+            bucket.late.push(sample);
+            if (bucket.late.length > 3) bucket.late.shift();
+          }
+          buckets.set(month, bucket);
+        }
+        cursor.continue();
+      };
+      request.onerror = () => reject(request.error);
+    });
+  },
+
   // Performance: Load only the most recent N messages for a character
   getRecentMessagesByCharId: async (charId: string, limit: number, includeProcessed: boolean = false): Promise<Message[]> => {
     const db = await openDB();

@@ -1,3 +1,5 @@
+import ChristmasLetters, { ChristmasLetterButton } from '../components/ChristmasLetters';
+import { CHRISTMAS_START } from '../utils/christmasLetters';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowClockwise, CaretLeft, CaretRight, Check, FloppyDisk, GearSix, ImageSquare, PencilSimple, Plus, SkipBack, SkipForward, Sparkle, Trash, UploadSimple, X } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
@@ -550,6 +552,8 @@ const ChibiSettingsPanel: React.FC<{
 
 const HandbookApp: React.FC = () => {
     const { closeApp, characters, groups, userProfile, apiConfig, realtimeConfig, addToast, showError } = useOS();
+    const [showChristmasLetters, setShowChristmasLetters] = useState(false);
+    const christmasAvailable = Date.now() >= CHRISTMAS_START;
     const [openCharacterId, setOpenCharacterId] = useState<string | null>(null);
     const [coverConfigs, setCoverConfigs] = useState<Record<string, CoverConfig>>(loadCoverConfigs);
     const [draftCover, setDraftCover] = useState<CoverConfig | null>(null);
@@ -739,6 +743,7 @@ const HandbookApp: React.FC = () => {
                         </div>
                         {pageIndex === 0 && !draftCover && <button type="button" onClick={beginEditCover} className="flex items-center gap-1 rounded-full bg-white/70 px-3 py-2 text-[10px] shadow-sm active:scale-[0.98]"><PencilSimple size={13} /> 编辑封面</button>}
                         {draftCover && <div className="flex gap-1"><button type="button" onClick={() => setDraftCover(null)} aria-label="取消编辑" className="grid h-8 w-8 place-items-center rounded-full bg-white/65"><X size={15} /></button><button type="button" onClick={saveCover} aria-label="保存封面" className="grid h-8 w-8 place-items-center rounded-full bg-[#596151] text-white"><Check size={15} weight="bold" /></button></div>}
+                        {christmasAvailable && <ChristmasLetterButton onClick={() => setShowChristmasLetters(true)} />}
                         <button type="button" onClick={() => void openChibiSettings()} aria-label="手账本设置" className="grid h-9 w-9 place-items-center rounded-full text-[#625d55] active:bg-black/5"><GearSix size={18} /></button>
                     </div>
                 </header>
@@ -797,6 +802,7 @@ const HandbookApp: React.FC = () => {
                         <button type="button" onClick={() => goToPage(pageCount - 1)} disabled={pageIndex === pageCount - 1} className="flex items-center gap-1 rounded-full px-2 py-2 text-[10px] text-[#777067] disabled:opacity-30">末页 <SkipForward size={15} /></button>
                     </nav>
                 )}
+                {showChristmasLetters && <ChristmasLetters onClose={() => setShowChristmasLetters(false)} />}
                 {chibiSettingsOpen && <ChibiSettingsPanel scrollEnabled={pageScrollEnabled} onScrollChange={updatePageScroll} initial={chibiSettings} characters={characters} onClose={() => setChibiSettingsOpen(false)} onSave={persistChibiSettings} />}
             </div>
         );
@@ -808,12 +814,14 @@ const HandbookApp: React.FC = () => {
                 <div className="flex h-14 items-center gap-3 px-4">
                     <button type="button" onClick={closeApp} aria-label="关闭手账本" className="grid h-9 w-9 place-items-center rounded-full text-[#625d55] active:bg-black/5"><CaretLeft size={21} weight="bold" /></button>
                     <div className="min-w-0 flex-1"><h1 className="text-[16px] font-semibold">手账本</h1><p className="text-[11px] text-[#8b857b]">每个角色一本</p></div>
+{christmasAvailable && <ChristmasLetterButton onClick={() => setShowChristmasLetters(true)} />}
                     <button type="button" onClick={() => void openChibiSettings()} aria-label="手账本设置" className="grid h-9 w-9 place-items-center rounded-full text-[#625d55] active:bg-black/5"><GearSix size={19} /></button>
                 </div>
             </header>
             <main className="px-5 py-6">
                 {notebooks.length > 0 ? <div className="grid grid-cols-2 gap-5">{notebooks.map(({ character, config }) => <button key={character.id} type="button" onClick={() => { setEntries([]); setOpenCharacterId(character.id); setPageIndex(0); setGenerationState('idle'); setRevealStep(0); }} className="aspect-[3/4] min-w-0 text-left transition-transform active:scale-[0.98]"><BookCover character={character} config={config} /></button>)}</div> : <div className="py-16 text-center text-sm text-[#8b857b]">神经链接中还没有角色</div>}
             </main>
+            {showChristmasLetters && <ChristmasLetters onClose={() => setShowChristmasLetters(false)} />}
             {chibiSettingsOpen && <ChibiSettingsPanel scrollEnabled={pageScrollEnabled} onScrollChange={updatePageScroll} initial={chibiSettings} characters={characters} onClose={() => setChibiSettingsOpen(false)} onSave={persistChibiSettings} />}
         </div>
     );
