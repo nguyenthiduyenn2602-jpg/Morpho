@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, TreeEvergreen, X } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
 import type { CharacterProfile } from '../types';
-import { christmasTreeUrl, formatChristmasLetter, openChristmasLetter, readChristmasLetter } from '../utils/christmasLetters';
+import { christmasTreeUrl, formatChristmasLetter, IncompleteChristmasLetter, openChristmasLetter, readChristmasLetter } from '../utils/christmasLetters';
 import './ChristmasLetters.css';
 
 export function ChristmasLetterButton({ onClick }: { onClick: () => void }) {
@@ -27,6 +27,7 @@ export default function ChristmasLetters({ onClose, opening = false }: { onClose
     const { characters, apiConfig, userProfile } = useOS();
     const [selected, setSelected] = useState<CharacterProfile>();
     const [text, setText] = useState('');
+    const [draft, setDraft] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const dialog = useRef<HTMLDialogElement>(null);
@@ -39,12 +40,16 @@ export default function ChristmasLetters({ onClose, opening = false }: { onClose
     async function choose(char: CharacterProfile) {
         setSelected(char);
         setError('');
+        setDraft('');
         const saved = readChristmasLetter(char.id);
         setText(saved);
         if (saved) return;
         setBusy(true);
         try { setText(await openChristmasLetter(apiConfig, char, userProfile.name || '你')); }
-        catch (err) { setError(err instanceof Error ? err.message : '生成失败。'); }
+        catch (err) {
+            if (err instanceof IncompleteChristmasLetter) setDraft(err.draft);
+            setError(err instanceof Error ? err.message : '生成失败。');
+        }
         finally { setBusy(false); }
     }
 
@@ -56,7 +61,7 @@ export default function ChristmasLetters({ onClose, opening = false }: { onClose
         {selected && !busy && <button type="button" className="christmas-back" aria-label="返回角色列表" onClick={() => setSelected(undefined)}>
             <ArrowLeft size={18}/>
         </button>}
-        <section className={'christmas-sheet' + (text ? ' christmas-reading' : '')}>
+        <section className={'christmas-sheet' + (text || draft ? ' christmas-reading' : '')}>
             <h2 id="christmas-title">{selected ? selected.name + '的圣诞来信' : '想先看谁的圣诞来信？'}</h2>
             {!selected && (available.length ? <div className="christmas-people">
                 {available.map(char => <button key={char.id} type="button" onClick={() => void choose(char)}>
@@ -74,7 +79,7 @@ export default function ChristmasLetters({ onClose, opening = false }: { onClose
                 <p>{opening ? '可以先收下这棵树，之后从「手账本 → 圣诞来信」重试。' : '这封信还没存下，可以重试。'}</p>
                 {!opening && selected && <button type="button" onClick={() => void choose(selected)}>重新打开</button>}
             </div>}
-            {text && <LetterPaper text={text}/>}
+            {(text || draft) && <LetterPaper text={text || draft}/>}
             {!selected && opening && <button className="christmas-later" type="button" onClick={onClose}>晚点去手账拆信</button>}
         </section>
     </dialog>;

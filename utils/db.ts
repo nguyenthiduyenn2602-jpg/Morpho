@@ -619,10 +619,10 @@ export const DB = {
           const month = new Date(message.timestamp + 8 * 3600000).getUTCMonth() + 1;
           const sample = { month, role: message.role, content: message.content.trim() };
           const bucket = buckets.get(month) ?? { early: [], late: [] };
-          if (bucket.early.length < 2) bucket.early.push(sample);
+          if (bucket.early.length < 12) bucket.early.push(sample);
           else {
             bucket.late.push(sample);
-            if (bucket.late.length > 3) bucket.late.shift();
+            if (bucket.late.length > 20) bucket.late.shift();
           }
           buckets.set(month, bucket);
         }
