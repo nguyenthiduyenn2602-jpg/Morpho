@@ -1,3 +1,5 @@
+import ChristmasLetters from './ChristmasLetters';
+import { useChristmasOpening } from '../utils/christmasLetters';
 import { isHalloweenActive, useHalloweenActive } from '../utils/halloweenEvent';
 import HalloweenOpeningNotice from './HalloweenOpeningNotice';
 
@@ -575,6 +577,7 @@ const PhoneShell: React.FC = () => {
 
   // Morpho 自有开屏通知：按版本确认。日后只需更新 VERSION，所有用户会再看到一次新版通知。
   const halloweenActive = useHalloweenActive();
+  const christmasOpening = useChristmasOpening();
   const [showMorphoOpeningNotice, setShowMorphoOpeningNotice] = useState(() => {
     try {
       return !!localStorage.getItem(DISCLAIMER_KEY)
@@ -1027,8 +1030,12 @@ const PhoneShell: React.FC = () => {
          isHalloweenOpening ? <HalloweenOpeningNotice onAccept={handleAcceptMorphoOpeningNotice} /> : <MorphoOpeningNotice onAccept={handleAcceptMorphoOpeningNotice} />
        )}
 
+       {!showDisclaimer && !showImportRecoveryPrompt && !showMorphoOpeningNotice && christmasOpening.visible && (
+         <ChristmasLetters opening onClose={christmasOpening.close} />
+       )}
+
        {/* Version update popup (2026-04) — forced until acknowledged */}
-       {!showDisclaimer && !showImportRecoveryPrompt && !showMorphoOpeningNotice && !showAuthorLetter && showUpdateNotification && (
+       {!showDisclaimer && !showImportRecoveryPrompt && !showMorphoOpeningNotice && !showAuthorLetter && !christmasOpening.visible && showUpdateNotification && (
          <UpdateNotificationController onClose={() => setShowUpdateNotification(false)} />
        )}
 
