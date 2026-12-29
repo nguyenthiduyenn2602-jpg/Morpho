@@ -13,6 +13,8 @@ button:active{transform:translateY(2px);filter:brightness(.95)}button:disabled{o
 #head{position:relative;padding:0 3cqw;height:clamp(41px,7.4cqh,16cqw);display:flex;align-items:center;justify-content:space-between;gap:2.3cqw;background:#fff4d9;border-bottom:2px solid #835038;z-index:2}
 .ctrl{width:10cqw;height:10cqw;max-height:6cqh;max-width:6cqh;border-radius:35%;background:#fffcef;border:1.7px solid #79482f;box-shadow:inset 0 -3px #f2d2a0,0 2px #a06b47;flex-shrink:0;padding:1.65cqw}
 #level{white-space:nowrap;letter-spacing:.15cqw;font-size:min(4.8cqw,2.6cqh);font-weight:900}
+#buddy{width:14cqw;max-width:14cqw;font-size:3.5cqw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:.5cqw;background:#b8efda}
+#partners{width:100%;font:inherit;padding:3cqw;border:1px solid #995b39;border-radius:3cqw;color:#59351b;background:white}
 #track{flex:1;display:flex;align-items:center;gap:1.5cqw;font-size:3.1cqw;font-variant-numeric:tabular-nums}
 #bar{flex:1;height:3.5cqw;background:#e6c4a0;border:1.5px solid #784737;border-radius:8px;box-shadow:inset 0 1px 2px #97513d50;overflow:hidden}
 #fill{background:linear-gradient(#88d9aa 35%,#39ad89 35%);height:100%;transition:width .25s}
@@ -46,7 +48,7 @@ h2{font-size:6.6cqw;margin:0 auto 2cqw}#card p{font-size:3.6cqw;line-height:1.65
 #toast{top: auto;bottom:13%}
 </style></head>
 <body><main><div id="shop"><div id="ui">
-<div id="head"><button class="ctrl" id="back" aria-label="返回桌面"></button><div id="level"></div><div id="track"><div id="bar"><div id="fill"></div></div><span id="count"></span></div><button class="ctrl" id="sound" aria-label="音效"></button><button class="ctrl" id="menu" aria-label="菜单和存档"></button></div>
+<div id="head"><button class="ctrl" id="back" aria-label="返回桌面"></button><div id="level"></div><div id="track"><div id="bar"><div id="fill"></div></div><span id="count"></span></div><button hidden class="ctrl" id="buddy" aria-label="游戏搭子">搭子</button><button class="ctrl" id="sound" aria-label="音效"></button><button class="ctrl" id="menu" aria-label="菜单和存档"></button></div>
 <section id="serve"><div class="order" id="left"></div><canvas width="400" height="340" id="bowl"></canvas><div class="order" id="right"></div></section>
 <div id="rack"></div>
 <div id="guide"></div>
@@ -247,6 +249,44 @@ function render(){
  ctx.restore()
 }
 function thumb(f){const a=document.createElement('canvas');a.width=a.height=128;fruit(a.getContext('2d'),f,64,64,123);a.setAttribute('aria-label',names[f]);return a}
+const BAG='morpho.shuan.gifts.v1';
+let partners=[],selected='',entered=false;
+function bag(){
+ try{if(parent!==window)return JSON.parse(localStorage.getItem(BAG))}catch{}
+ return null
+}
+function available(i){return s.charges[i]+(bag()?.counts[i]||0)}
+function useOne(i){
+ if(s.charges[i]){s.charges[i]--;return true}
+ const gifts=bag();
+ if(!gifts?.counts[i]){notify('清空'+skills[i][2]+'色盘，获得一次'+skills[i][1]);return false}
+ gifts.counts[i]--;
+ try{localStorage.setItem(BAG,JSON.stringify(gifts));return true}
+ catch{notify('无法更新背包');return false}
+}
+function share(type,id){
+ parent.postMessage({type,id,battle:{level:s.level,done:s.done,total:s.total,left:plates.length,full:s.hold.length>=s.slots}},window.origin)
+}
+function pickBuddy(){
+ const gifts=bag()?.counts||[0,0,0,0];
+ dialog('游戏搭子','选好后立即发送战况，以后每次进入也会自动发到 TA 的私聊。发送「给我也整一个」，就能收到四种道具各 6 个。',[
+   ['保存搭子',()=>{const id=list.value;if(id!==selected)share('shuan:select',id);resume()}],
+   ['返回',resume]
+ ],'搭子背包 · '+skills.map((v,i)=>v[1]+' '+gifts[i]).join(' / '));
+ const list=document.createElement('select');list.id='partners';list.setAttribute('aria-label','选择游戏搭子');
+ list.add(new Option('不选搭子 · 关闭战况分享',''));
+ for(const c of partners)list.add(new Option(c.name,c.id));
+ list.value=selected;$('card').querySelector('button').before(list)
+}
+window.addEventListener('message',e=>{
+ if(parent===window||e.source!==parent||e.origin!==window.origin||e.data?.type!=='shuan:friends'||!s)return;
+ partners=e.data.friends;
+ const person=partners.find(c=>c.id===e.data.selected);
+ selected=person?.id||'';
+ const button=$('buddy');button.hidden=false;button.textContent=person?.name||'搭子';button.onclick=pickBuddy;
+ if(!entered&&selected){entered=true;share('shuan:enter',selected)}
+});
+window.addEventListener('storage',e=>{if(e.key===BAG&&s)hud()});
 function hud(){
  $('level').textContent='第 '+s.level+' 关';
  $('fill').style.width=s.done/s.total*100+'%';$('count').textContent=s.done+'/'+s.total;
@@ -257,7 +297,7 @@ function hud(){
  guide.textContent='余 '+plates.length+' 盘';
  if(s.waiting.length)guide.append(' ｜ 下一单',thumb(s.waiting[0]),names[s.waiting[0]]);
  skills.forEach(([id,name,color,rim,edge],i)=>{
-   const el=$(id), count=s.charges[i];
+   const el=$(id), count=available(i);
    el.style.setProperty('--rim',rim);el.style.setProperty('--edge',edge);
    el.dataset.empty=String(!count);
    el.setAttribute('aria-label',color+'盘 · '+name+'，剩余 '+count+' 次');
@@ -553,7 +593,7 @@ function take(p,i){
 }
 function endCheck(){
  if(s.done===s.total){dialog('鲜果捞出餐啦！','第 '+s.level+' 关的 '+s.total+' 份订单全部完成。',[['下一关',()=>restore(generate(s.level+1),true)],['再玩一次',replay],['菜单',menu]]);return true}
- if(s.hold.length>=s.slots){dialog('暂存盘满了',s.rescue?'使用技能，或用掉本关唯一一次回收。':'本关回收已用完。可用技能自救，或重新挑战。',[...(historyStack.length&&s.charges[0]?[['撤回一步',undo]]:[]),...(s.slots<7&&s.charges[1]?[['增加空位',add]]:[]),...(s.rescue?[['回收暂存 · 剩 1 次',clearHold]]:[]),['重玩本关',replay]]);return true}
+ if(s.hold.length>=s.slots){dialog('暂存盘满了',s.rescue?'使用技能，或用掉本关唯一一次回收。':'本关回收已用完。可用技能自救，或重新挑战。',[...(historyStack.length&&available(0)?[['撤回一步',undo]]:[]),...(s.slots<7&&available(1)?[['增加空位',add]]:[]),...(s.rescue?[['回收暂存 · 剩 1 次',clearHold]]:[]),['重玩本关',replay]]);return true}
  return false
 }
 function sync(){hud();save();render();if(!endCheck())wake()}
@@ -575,14 +615,15 @@ function choose(x,y){
 }
 board.addEventListener('pointerdown',e=>{if(e.isPrimary&&e.button===0)choose(e.clientX,e.clientY)});
 function spend(i){
- if(!s.charges[i]){notify('清空'+skills[i][2]+'色盘，获得一次'+skills[i][1]);return false}
- s.charges[i]--;historyStack=[];s.started=true;return true
+ if(!useOne(i))return false;
+ historyStack=[];s.started=true;return true
 }
 function undo(){
- if(!s.charges[0])return spend(0);
+ if(!available(0))return spend(0);
  if(!historyStack.length)return notify('还没有可以撤回的水果');
+ if(!useOne(0))return;
  const prev=check(JSON.parse(historyStack.pop()));
- prev.charges[0]=Math.min(prev.charges[0],s.charges[0]-1);
+ prev.charges[0]=Math.min(prev.charges[0],s.charges[0]);
  restore(prev);blip(410,220)
 }
 function add(){
@@ -633,7 +674,7 @@ function download(){
  a.href=url;a.download='大壮爱消除-第'+s.level+'关.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)
 }
 function menu(){
- save();dialog('大壮爱消除 · 鲜果捞','本关每单 '+s.need+' 颗。目标水果没露面？优先清掉含下一单水果的盘子，暂存满了就危险了。每关仅可回收一次。相邻两单不超过 4 秒算连消，第 3、5 单有特别语音。清空彩盘，获得一次同色技能：蓝盘撤回、橙盘加位、绿盘洗牌、紫盘补单。技能仅当关有效，使用其他技能后不能撤回此前的操作。',[
+ save();dialog('大壮爱消除 · 鲜果捞','本关每单 '+s.need+' 颗。目标水果没露面？优先清掉含下一单水果的盘子，暂存满了就危险了。每关仅可回收一次。相邻两单不超过 4 秒算连消，第 3、5 单有特别语音。清空彩盘，获得一次同色技能：蓝盘撤回、橙盘加位、绿盘洗牌、紫盘补单。彩盘技能仅当关有效，搭子赠品可跨关使用，使用其他技能后不能撤回此前的操作。',[
   ['继续游戏',resume],...(s.rescue&&s.hold.length?[['回收暂存 · 剩 1 次',clearHold]]:[]),['重新开始本关',()=>dialog('重玩第 '+s.level+' 关？','本关将从头开始。',[['接着玩',resume],['确定重玩',replay]])],
   ['导出存档',download],['导入存档',()=>$('importFile').click()]
  ],storageOK?'本机自动存档 · 回收盘不产出技能':'当前环境无法保存，请导出存档')
@@ -645,7 +686,7 @@ $('importFile').onchange=async e=>{
 };
 function back(){
  save();
- if(window.parent!==window){window.parent.postMessage({type:'morpho:shuan:close'},location.protocol==='file:'||location.origin==='null'?'*':location.origin)}
+ if(window.parent!==window){window.parent.postMessage({type:'morpho:shuan:close'},location.protocol==='file:'||window.origin==='null'?'*':window.origin)}
  else menu()
 }
 function start(){
@@ -663,6 +704,7 @@ function start(){
    if(Number.isInteger(old?.level)&&old.level>0&&old.level<1e7)level=old.level
  }catch{}
  restore(state||generate(level),true);resize();
+ if(parent!==window)parent.postMessage({type:'shuan:ready'},window.origin);
  new ResizeObserver(resize).observe(board);
  window.addEventListener('pagehide',save);
  document.addEventListener('visibilitychange',()=>{if(document.hidden){resetCombo();save()}else wake()});

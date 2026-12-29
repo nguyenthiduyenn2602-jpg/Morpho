@@ -6,6 +6,7 @@ import MealChatCards from './MealChatCards';
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Message, ChatTheme } from '../../types';
+import { ShuanCard } from './ShuanCard';
 import { tryParseLifeSimResetCard } from '../../utils/lifeSimChatCard';
 import { VALID_INTERJECTION_TAGS, cleanVoiceMarkupForDisplay } from '../../utils/minimaxTts';
 import { stripFishCuesForDisplay } from '../../utils/fishAudioTts';
@@ -1994,6 +1995,9 @@ const MessageItem = React.memo(({
 
     // [New] Social Card Rendering
     // --- Chat Forward Card ---
+    if (m.type === 'text' && ['gift','battle'].includes(m.metadata?.shuan?.kind)) {
+        return commonLayout(<ShuanCard data={m.metadata.shuan} />);
+    }
     if (m.type === 'chat_forward') {
         let forwardData: any = null;
         try { forwardData = JSON.parse(m.content); } catch {}

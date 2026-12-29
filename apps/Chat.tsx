@@ -5,6 +5,7 @@ import React, { useState, useEffect, useRef, useLayoutEffect, useMemo, useCallba
 import { createPortal } from 'react-dom';
 import { useOS } from '../context/OSContext';
 import { DB } from '../utils/db';
+import { requestsGift, sendGift } from '../utils/shuanBuddy';
 import { AppID, Message, MessageType, MemoryFragment, Emoji, EmojiCategory, DailySchedule, ScheduleSlot } from '../types';
 import { processImage } from '../utils/file';
 import { safeResponseJson, extractContent } from '../utils/safeApi';
@@ -1171,6 +1172,18 @@ const Chat: React.FC = () => {
         }
 
         const savedUserMsgId = await DB.saveMessage(msgPayload);
+        if (!customContent && type === 'text' && char.privateChatFriendStatus !== 'deleted' && requestsGift(char.id, text)) {
+            try {
+                await sendGift(char.id, savedUserMsgId);
+            } catch {
+                addToast('补给未能保存，请检查本机存储后重试', 'error');
+            }
+            if (activeCharIdRef.current === char.id) {
+                await reloadMessages(visibleCountRef.current);
+                setShowPanel('none');
+            }
+            return;
+        }
 
         // 小红书链接 → xhs_card。主路径不依赖任何后端：小红书分享文案自带标题（【标题】）
         // 和笔记 id/token，直接解析就能建卡，让「没部署小红书 MCP」的用户也能让角色看到分享了哪篇笔记。
