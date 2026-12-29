@@ -36,6 +36,7 @@ import {
   Planet,
   HouseLine,
   CirclesFour,
+  CookingPot,
   BowlFood,
   PaperPlaneTilt,
   Envelope,
@@ -63,6 +64,7 @@ export const Icons: Record<string, React.FC<{ className?: string }>> = {
   Moments: ({ className }) => <CirclesFour className={className} weight="fill" />,
   Undercover: ({ className }) => <GameController className={className} weight="fill" />,
   Mihui: ({ className }) => <Heart className={className} weight="fill" />,
+  Shuan: ({ className }) => <CookingPot className={className} weight="duotone" />,
   Eat: ({ className }) => <BowlFood className={className} weight="fill" />,
   Faraway: ({ className }) => <PaperPlaneTilt className={className} weight="fill" />,
   LimitedEncounter: ({ className }) => <Sparkle className={className} weight="fill" />,
@@ -81,6 +83,7 @@ export const INSTALLED_APPS: AppConfig[] = [
   { id: AppID.Undercover, name: '谁是卧底', icon: 'Undercover', color: 'emerald' },
   { id: AppID.Mihui, name: '密会', icon: 'Mihui', color: 'emerald' },
   { id: AppID.Eat, name: '吃了吗', icon: 'Eat', color: 'orange' },
+  { id: AppID.Shuan, name: '大壮爱消除', icon: 'Shuan', color: 'pink' },
   { id: AppID.Faraway, name: '走了没', icon: 'Faraway', color: 'amber' },
   { id: AppID.LimitedEncounter, name: '他来了', icon: 'LimitedEncounter', color: 'pink' },
   // 家园不再做独立桌面图标，改从「小小窝 · 像素家园」里进入（openApp(AppID.WorldHome) 仍可渲染）

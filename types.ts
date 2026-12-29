@@ -21,6 +21,7 @@ export enum AppID {
   VoiceDesigner = 'voice_designer', // 捏声音 — MiniMax 音色设计器
   MemoryPalace = 'memory_palace', // 记忆宫殿 — 七个房间可视化
   Handbook = 'handbook', // 手账 — 跨角色聚合的生活留痕本（LLM 代笔 + 角色生活流陪伴）
+  Shuan = 'shuan', // 大壮爱消除 · 鲜果捞
   Eat = 'eat', // 吃了吗 — 冰箱存货、家常饮食安排与热量估算
   Faraway = 'faraway', // 走了没 — 角色外出、旅行来信与见闻归档
   LimitedEncounter = 'limited_encounter', // 他来了 — 乙游式沉浸剧情与情绪表情

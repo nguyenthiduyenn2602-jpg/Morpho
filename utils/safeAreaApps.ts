@@ -26,6 +26,7 @@ export const SELF_SAFE_AREA_APPS: ReadonlySet<AppID> = new Set<AppID>([
     AppID.QQBridge,
     AppID.Moments,
     AppID.Mihui,
+    AppID.Shuan,
     AppID.Eat,
     AppID.Faraway,
     AppID.LimitedEncounter,

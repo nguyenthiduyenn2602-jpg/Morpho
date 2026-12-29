@@ -66,6 +66,7 @@ const GroupChat = lazyApp(() => import('../apps/GroupChat'));
 const MomentsApp = lazyApp(() => import('../apps/MomentsApp'));
 const UndercoverApp = lazyApp(() => import('../apps/UndercoverApp'));
 const MihuiApp = lazyApp(() => import('../apps/MihuiApp'));
+const ShuanApp = lazyApp(() => import('../apps/ShuanApp'));
 const EatApp = lazyApp(() => import('../apps/EatApp'));
 const FarawayApp = lazyApp(() => import('../apps/FarawayApp'));
 const LimitedEncounterApp = lazyApp(() => import('../apps/LimitedEncounterApp'));
@@ -96,6 +97,7 @@ const ROLE_ENTRY_PRELOAD_ORDER: PreloadableLazy[] = [
 // AppID → 懒加载组件，供「按下即预取」连 React.lazy 负载一起解析（消除切换瞬间露底色的闪烁）。
 // AppID 由下方 import 引入，ES 模块提升后全模块可用。
 const APP_BY_ID: Partial<Record<AppID, PreloadableLazy>> = {
+  [AppID.Shuan]: ShuanApp,
   [AppID.LawHotline]: LawHotline, [AppID.Settings]: Settings, [AppID.User]: UserApp, [AppID.Character]: Character, [AppID.Chat]: Chat, [AppID.Date]: DateApp, [AppID.Moments]: MomentsApp, [AppID.Undercover]: UndercoverApp, [AppID.Mihui]: MihuiApp, [AppID.LimitedEncounter]: LimitedEncounterApp, [AppID.Eat]: EatApp, [AppID.Faraway]: FarawayApp, [AppID.Handbook]: HandbookApp, [AppID.Appearance]: Appearance,
 };
 // 注入负载预热器：AppIcon 的 pointerdown → preloadApp(id) → 这里 warmLazy，连 React.lazy 负载一起解析。
@@ -892,6 +894,7 @@ const PhoneShell: React.FC = () => {
       case AppID.Undercover: return <UndercoverApp />;
       case AppID.Mihui: return <MihuiApp />;
       case AppID.LimitedEncounter: return <LimitedEncounterApp />;
+      case AppID.Shuan: return <ShuanApp />;
       case AppID.Eat: return <EatApp />;
       case AppID.Faraway: return <FarawayApp />;
       case AppID.Appearance: return <Appearance />;
